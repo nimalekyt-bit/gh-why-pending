@@ -10,7 +10,7 @@ import (
 
 func (report prReport) write(out io.Writer) error {
 	var text strings.Builder
-	fmt.Fprintf(&text, "%s#%d  PR checks\n", oneLine(report.Repository), report.PullRequest)
+	report.writeHeadline(&text)
 	fmt.Fprintf(&text, "Base %s | head %s | %s", oneLine(report.BaseBranch), shortSHA(report.HeadSHA), oneLine(report.State))
 	if report.MergeState != "" {
 		fmt.Fprintf(&text, " | merge state %s", statusLabel(report.MergeState))
@@ -119,11 +119,46 @@ func (report prReport) write(out io.Writer) error {
 		}
 	}
 
-	for _, warning := range report.Warnings {
-		fmt.Fprintf(&text, "\n%s\n", oneLine(warning))
-	}
+	report.writeWarnings(&text)
 	_, err := io.WriteString(out, text.String())
 	return err
+}
+
+func (report prReport) writeWarnings(text *strings.Builder) {
+	for _, warning := range report.Warnings {
+		fmt.Fprintf(text, "\n%s\n", oneLine(warning))
+	}
+}
+
+func (report prReport) writeHeadline(text *strings.Builder) {
+	fmt.Fprintf(text, "%s#%d  %s\n", oneLine(report.Repository), report.PullRequest, oneLine(report.Readiness.Summary))
+	report.writeReadiness(text)
+}
+
+func (report prReport) writeReadiness(text *strings.Builder) {
+	readiness := report.Readiness
+	if readiness.Detail != "" {
+		fmt.Fprintf(text, "  %s\n", oneLine(readiness.Detail))
+	}
+	for i, blocker := range readiness.Blockers {
+		if i > 0 {
+			fmt.Fprintf(text, "  %s\n", oneLine(blocker.Summary))
+		}
+		if blocker.Next != "" {
+			fmt.Fprintf(text, "    %s\n", oneLine(blocker.Next))
+		}
+		if blocker.URL != "" {
+			fmt.Fprintf(text, "    %s\n", oneLine(blocker.URL))
+		}
+	}
+	if readiness.RequiredTotal > 0 && readiness.RequiredPassed == readiness.RequiredTotal &&
+		report.ChecksComplete && report.RequirementsLookup == "complete" {
+		if readiness.RequiredPassed == 1 {
+			fmt.Fprintln(text, "  The required check passed.")
+		} else {
+			fmt.Fprintf(text, "  All %d required checks passed.\n", readiness.RequiredPassed)
+		}
+	}
 }
 
 func statusLabel(state string) string {

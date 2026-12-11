@@ -151,6 +151,7 @@ func (report prReport) writeReadiness(text *strings.Builder) {
 		if blocker.URL != "" {
 			fmt.Fprintf(text, "    %s\n", oneLine(blocker.URL))
 		}
+		writeReviewDetails(text, blocker.Review)
 	}
 	if readiness.RequiredTotal > 0 && readiness.RequiredPassed == readiness.RequiredTotal &&
 		report.ChecksComplete && report.RequirementsLookup == "complete" {

@@ -18,14 +18,15 @@ type mergeReadiness struct {
 }
 
 type mergeBlocker struct {
-	Code       string `json:"code"`
-	Summary    string `json:"summary"`
-	Next       string `json:"next,omitempty"`
-	Check      string `json:"check,omitempty"`
-	CheckKind  string `json:"check_kind,omitempty"`
-	CheckState string `json:"check_state,omitempty"`
-	AppID      int64  `json:"app_id,omitempty"`
-	URL        string `json:"url,omitempty"`
+	Code       string                `json:"code"`
+	Summary    string                `json:"summary"`
+	Next       string                `json:"next,omitempty"`
+	Check      string                `json:"check,omitempty"`
+	CheckKind  string                `json:"check_kind,omitempty"`
+	CheckState string                `json:"check_state,omitempty"`
+	AppID      int64                 `json:"app_id,omitempty"`
+	URL        string                `json:"url,omitempty"`
+	Review     *github.ReviewDetails `json:"review,omitempty"`
 }
 
 func assessReadiness(pr github.PullRequest, snapshot github.CheckSnapshot, checks []prCheck) mergeReadiness {

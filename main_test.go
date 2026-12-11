@@ -25,6 +25,9 @@ type testSource struct {
 	snapshot     github.CheckSnapshot
 	checkErrors  []error
 	required     github.Requirements
+	reviews      *github.ReviewDetails
+	reviewErr    error
+	reviewReads  int
 	files        github.FileList
 	fileReads    int
 	runs         []github.Run
@@ -147,6 +150,14 @@ func (s *testSource) Checks(context.Context, github.PullRequest) (github.CheckSn
 
 func (s *testSource) Requirements(context.Context, github.PullRequest) github.Requirements {
 	return s.required
+}
+
+func (s *testSource) Reviews(context.Context, github.PullRequest, string) (github.ReviewDetails, error) {
+	s.reviewReads++
+	if s.reviews == nil {
+		return github.ReviewDetails{Complete: true}, s.reviewErr
+	}
+	return *s.reviews, s.reviewErr
 }
 
 func (s *testSource) CheckHistory(context.Context, github.PullRequest) ([]github.HistoricalCheck, error) {

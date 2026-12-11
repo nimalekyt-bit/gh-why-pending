@@ -1,0 +1,40 @@
+name: Unexplained or incorrect blocker
+description: Report a PR where the extension missed or misidentified the blocker.
+title: "[Diagnosis] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use a public PR or redact private repository details, logs, and credentials.
+        For a vulnerability, use [private reporting](https://github.com/nimalekyt-bit/gh-why-pending/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Extension version
+      description: Copy the output of `gh why-pending --version`.
+      placeholder: v0.6.0
+    validations:
+      required: true
+  - type: textarea
+    id: pull_request
+    attributes:
+      label: Public PR or redacted command
+      description: Share the PR URL and any relevant flags. For a private PR, use a command with placeholders.
+      placeholder: gh why-pending 123 -R OWNER/REPO --check "unit tests"
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Relevant report output
+      description: Paste the lines that show the problem.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected blocker or next action
+      description: Describe what GitHub showed on the PR and what detail would help you act.
+    validations:
+      required: true

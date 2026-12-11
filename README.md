@@ -1,46 +1,26 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme-hero-dark.png">
-    <img src="./assets/readme-hero-light.png" alt="gh why-pending — Find the rule behind a missing PR check." width="1440">
-  </picture>
-</p>
+# gh why-pending
 
-<p align="center">
-  See what blocks a pull request from merging, from required checks to reviews and the merge queue.
-</p>
+Find what blocks a GitHub pull request from merging and see what to do next.
 
-<p align="center">
-  <a href="https://github.com/nimalekyt-bit/gh-why-pending/releases/latest"><img src="https://img.shields.io/github/v/release/nimalekyt-bit/gh-why-pending?style=flat-square&amp;color=157D69" alt="Latest release"></a>
-  <a href="https://github.com/nimalekyt-bit/gh-why-pending/actions/workflows/ci.yml"><img src="https://github.com/nimalekyt-bit/gh-why-pending/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-496074?style=flat-square" alt="MIT license"></a>
-</p>
-
-<p align="center">
-  <a href="#install">Install</a> · <a href="#demo">Demo</a> · <a href="#usage">Usage</a> · <a href="#how-it-works">How it works</a>
-</p>
+[![Latest release](https://img.shields.io/github/v/release/nimalekyt-bit/gh-why-pending?style=flat-square&color=157D69)](https://github.com/nimalekyt-bit/gh-why-pending/releases/latest)
+[![CI status](https://github.com/nimalekyt-bit/gh-why-pending/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nimalekyt-bit/gh-why-pending/actions/workflows/ci.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-496074?style=flat-square)](./LICENSE)
 
 ## Install
 
-Sign in to the [GitHub CLI](https://cli.github.com/) with `gh auth login`. Prebuilt releases cover Linux, macOS, and Windows on x86-64 and ARM64.
+Install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`. Prebuilt releases cover Linux, macOS, and Windows on x86-64 and ARM64.
 
 ```sh
 gh extension install nimalekyt-bit/gh-why-pending
 ```
 
-Run it from a branch with an open PR, or pass a PR number, URL, or head branch.
+Try a public pull request from any directory.
 
 ```sh
-gh why-pending
-gh why-pending 123
+gh why-pending https://github.com/cli/cli/pull/15293
 ```
 
-## Demo
-
-The overview starts with the current merge blocker. On this PR, GitHub reports requested changes and all three required checks passed. [Public PR used in the demo](https://github.com/cli/cli/pull/15293)
-
-```sh
-gh why-pending 15293 -R cli/cli
-```
+On this PR, GitHub reports requested changes and all three required checks passed. [Public PR](https://github.com/cli/cli/pull/15293)
 
 ```text
 cli/cli#15293  Changes requested in review
@@ -50,13 +30,29 @@ cli/cli#15293  Changes requested in review
   All 3 required checks passed.
 ```
 
-![A terminal report for cli/cli PR 15293 points to the paths filter at lint.yml line 16. The changed file did not match the filter, and GitHub returned no matching PR-event run.](./assets/readme-demo.png)
+This excerpt was captured with `v0.5.0`. In your own checkout, run `gh why-pending` to inspect the current branch's PR. From elsewhere, pass a URL or use `-R OWNER/REPO` with a PR number or branch.
 
-Inspect the path filter shown in the screenshot with the focused workflow report.
+## Demo
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/readme-hero-dark.png">
+  <img src="./assets/readme-hero-light.png" alt="" width="960">
+</picture>
+
+<details>
+<summary>Terminal preview</summary>
+
+![Terminal capture of the public PR example above.](./assets/readme-demo.png)
+
+</details>
+
+To investigate a specific workflow, focus the report on its YAML file.
 
 ```sh
-gh why-pending 15293 -R cli/cli --workflow lint.yml --event pull_request
+gh why-pending https://github.com/cli/cli/pull/15293 --workflow lint.yml --event pull_request
 ```
+
+The report points to `.github/workflows/lint.yml:16`, where a `paths` filter excludes the files changed in this PR.
 
 ## Usage
 
@@ -88,13 +84,13 @@ gh why-pending -w ci.yml --check "unit tests"
 gh why-pending --json > why-pending.json
 
 # Watch for readiness changes
-gh why-pending 123 --watch --interval 10s
+gh why-pending 123 --watch --interval 10s --timeout 10m
 
 # Use the PR's merge readiness as the shell exit status
 gh why-pending 123 --json --exit-code
 ```
 
-`--watch` prints the initial state and new updates when the blockers or the queue entry change. It stops when the PR is ready to merge or enter the queue, merged, or closed. The default polling interval is 15 seconds. Combine it with `--json` for one JSON object per line. `--watch` and `--exit-code` apply to the PR overview.
+`--watch` prints the initial state and new updates when the blockers or the queue entry change. It stops when the PR is ready to merge or enter the queue, merged, or closed. The default polling interval is 15 seconds. Use `--timeout` to bound the wait and `--json` for one JSON object per line. `--watch` and `--exit-code` apply to the PR overview.
 
 ## How it works
 
@@ -102,8 +98,10 @@ gh why-pending 123 --json --exit-code
 | --- | --- |
 | **What blocks the merge** | GitHub's merge state, draft and review status, merge conflicts, an out-of-date branch, and the checks required for this PR. When GitHub reports a block without details, the report points to the PR's merge box. |
 | **Where to follow up on a review** | Direct links to reviews requesting changes and the people, teams, or bots GitHub lists as current review recipients. |
+| **Which review rules apply** | Visible review requirements and links to unresolved review threads when branch rules require those threads to be resolved. |
 | **Which checks need attention** | GitHub check runs and commit statuses, including external CI, with their state and links. The report uses the active merge group when available, the test merge commit when it reports statuses, or the PR head. |
 | **Where an Actions job failed** | The run attempt, the first failed step that GitHub reported, and a link to the job. |
+| **Which environment needs deployment approval** | Pending deployments on confirmed Actions runs, including the environment, whether your account can approve, and any wait timer GitHub reports. |
 | **Which required checks are missing** | The extension checks the reported names and app sources against classic branch protection and active rulesets. It marks incomplete check data and uncertain app matches. |
 | **Where a missing check passed before** | A matching successful Actions job from recent commits can identify the workflow that published the old check name. The report shows the earlier commit, workflow path, and job link when available. |
 | **Why a workflow would skip the PR** | The extension looks for workflow jobs with matching names and shows trigger decisions with YAML lines for activity, target-branch, and changed-path filters. For `pull_request` it also checks merge conflicts and commit skip instructions. |
@@ -125,7 +123,7 @@ The extension uses your existing `gh` authentication for read-only requests. The
 
 The overview's JSON includes `readiness.state`, `readiness.reason`, and any `readiness.blockers` with their next steps. Review blockers can include `review.changes_requested`, `review.requested_reviewers`, and `review.complete`. GitHub's review decision determines review readiness. The requested reviewers are the recipients GitHub returned. `outcome` summarizes check results, including optional checks. Other fields include `check_commit`, `checks_complete`, `requirements_lookup`, `checks`, optional workflow diagnoses, and warnings. Check entries can include `job.first_failed_step` and `previous_success`. An active queue appears under `merge_queue`. With `--workflow`, the report includes `observed_runs`, `triggers`, and optional job details.
 
-By default, a report exits with `0`. An operational error exits with `1`, invalid usage with `2`, and an interrupted watch with `130`. With `--exit-code`, a ready or merged PR exits with `0`, a blocked, waiting, or closed PR with `3`, and unknown readiness with `4`.
+By default, a report exits with `0`. An operational error exits with `1` and invalid usage with `2`. A watch timeout exits with `124` and an interrupted watch with `130`. With `--exit-code`, a ready or merged PR exits with `0`, a blocked, waiting, or closed PR with `3`, and unknown readiness with `4`.
 
 </details>
 
@@ -141,4 +139,4 @@ go vet ./...
 go run . --help
 ```
 
-Include a minimal trigger example and the relevant YAML line when reporting a filter mismatch. Use a public example or redact private paths and repository details.
+If a report misses or misidentifies a blocker, share the extension version, a public PR or redacted command, and the relevant output. [Report an unexplained blocker](https://github.com/nimalekyt-bit/gh-why-pending/issues/new?template=unexplained-blocker.yml) · [Changelog](./CHANGELOG.md)

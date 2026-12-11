@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nimalekyt-bit/gh-why-pending/internal/github"
 )
 
 type prReport struct {
+	retryAfter         time.Duration
 	Readiness          mergeReadiness      `json:"readiness"`
 	Repository         string              `json:"repository"`
 	PullRequest        int                 `json:"pull_request"`
@@ -57,6 +59,7 @@ func observePR(ctx context.Context, source githubSource, opts options) (github.P
 		return github.PullRequest{}, prReport{}, err
 	}
 	report := prReport{
+		retryAfter: snapshot.RetryAfter,
 		Repository: pr.Repository.String(), PullRequest: pr.Number, URL: pr.URL,
 		State: pr.State, BaseBranch: pr.BaseRef, HeadSHA: pr.HeadSHA,
 		MergeSHA: snapshot.MergeSHA, MergeState: snapshot.MergeState, CheckCommit: snapshot.Commit,
@@ -66,13 +69,18 @@ func observePR(ctx context.Context, source githubSource, opts options) (github.P
 	}
 	var requirements []github.RequiredCheck
 	if pr.State == "open" {
-		configured := source.Requirements(ctx, pr)
-		requirements = configured.Checks
-		report.RequirementsLookup = "complete"
-		if !configured.Complete {
-			report.RequirementsLookup = "partial"
+		report.RequirementsLookup = "partial"
+		if report.retryAfter > 0 {
+			report.Warnings = append(report.Warnings, "Branch rule lookup deferred while GitHub limits requests.")
+		} else {
+			configured := source.Requirements(ctx, pr)
+			requirements = configured.Checks
+			report.retryAfter = configured.RetryAfter
+			if configured.Complete {
+				report.RequirementsLookup = "complete"
+			}
+			report.Warnings = append(report.Warnings, configured.Warnings...)
 		}
-		report.Warnings = append(report.Warnings, configured.Warnings...)
 	}
 	checks := reconcileChecks(snapshot, requirements)
 	report.Readiness = assessReadiness(pr, snapshot, checks)
@@ -82,6 +90,9 @@ func observePR(ctx context.Context, source githubSource, opts options) (github.P
 }
 
 func (report *prReport) explain(ctx context.Context, source githubSource, pr github.PullRequest, opts options) {
+	if report.retryAfter > 0 {
+		return
+	}
 	report.explainReviews(ctx, source, pr)
 	report.addJobDetails(ctx, source, pr)
 	report.explainWorkflows(ctx, source, pr, opts)

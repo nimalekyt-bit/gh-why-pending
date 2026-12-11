@@ -123,7 +123,7 @@ func (c *Client) resolvePull(ctx context.Context, selector, repoOverride string)
 	args := []string{"pr", "view", "--json", "url"}
 	if repoOverride != "" {
 		// An explicit GitHub.com override must take precedence over GH_HOST.
-		args = append(args, "--repo", override.Host+"/"+override.Owner+"/"+override.Name)
+		args = append(args, "--repo", override.QualifiedName())
 	}
 	if selector != "" {
 		args = append(args, "--", selector)

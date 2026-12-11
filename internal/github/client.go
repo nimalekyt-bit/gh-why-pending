@@ -42,6 +42,10 @@ func (r Repository) String() string {
 	return r.hostname() + "/" + name
 }
 
+func (r Repository) QualifiedName() string {
+	return r.hostname() + "/" + r.Owner + "/" + r.Name
+}
+
 func (r Repository) hostname() string {
 	if r.Host == "" {
 		return defaultHost

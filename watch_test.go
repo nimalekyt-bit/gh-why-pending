@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nimalekyt-bit/gh-why-pending/internal/github"
@@ -79,12 +80,86 @@ func TestWatchEmitsOnlyReadinessChangesAndRetriesStaleReads(t *testing.T) {
 		t.Fatalf("selectors: %v", source.selectors)
 	}
 	for _, selector := range source.selectors[1:] {
-		if selector != [2]string{"23", "octo/project"} {
+		if selector != [2]string{"23", "github.com/octo/project"} {
 			t.Fatalf("watch moved away from the selected PR: %v", source.selectors)
 		}
 	}
 }
 
+func TestWatchDetectsNewRevisionsAndBlockingJobURLs(t *testing.T) {
+	report := prReport{
+		HeadSHA: "head", CheckCommit: "merge", MergeSHA: "merge", ChecksComplete: true,
+		Readiness: mergeReadiness{
+			State: "blocked", Reason: "required_check_failed",
+			Blockers: []mergeBlocker{{Code: "required_check_failed", Check: "Build", CheckState: "failure", URL: "https://github.com/octo/project/actions/runs/100/job/101"}},
+		},
+	}
+	cases := []struct {
+		name   string
+		change func(*prReport)
+	}{
+		{"PR push", func(next *prReport) { next.HeadSHA = "new-head" }},
+		{"test merge rebuilt", func(next *prReport) { next.MergeSHA = "new-merge" }},
+		{"check scope changed", func(next *prReport) { next.CheckCommit = "head" }},
+		{"required job retried", func(next *prReport) {
+			next.Readiness.Blockers[0].URL = "https://github.com/octo/project/actions/runs/100/job/102"
+		}},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			next := report
+			next.Readiness.Blockers = slices.Clone(report.Readiness.Blockers)
+			tt.change(&next)
+			if sameWatchState(report, next) {
+				t.Fatalf("watch ignored %s", tt.name)
+			}
+		})
+	}
+}
+
+func TestDiffRevalidationKeepsTheSelectedRepositoryHost(t *testing.T) {
+	source := &watchSource{testSource: sampleSource()}
+	var out, stderr bytes.Buffer
+	code := runCLI(t.Context(), source,
+		[]string{"23", "-R", "github.com/octo/project", "--workflow", "ci.yml", "--event", "pull_request"},
+		&out, &stderr)
+	expected := [][2]string{{"23", "github.com/octo/project"}, {"23", "github.com/octo/project"}}
+	if code != 0 || stderr.Len() != 0 || !slices.Equal(source.selectors, expected) {
+		t.Fatalf("diff revalidation: %d, %q, selectors: %v", code, stderr.String(), source.selectors)
+	}
+}
+
+func TestObservationCarriesBackoffFromPartialChecksAndRequirements(t *testing.T) {
+	source := sampleSource()
+	source.snapshot = github.CheckSnapshot{RetryAfter: time.Minute, MergeState: "blocked"}
+	source.required = github.Requirements{Complete: true, Checks: []github.RequiredCheck{{Name: "not queried"}}}
+	_, report, err := observePR(t.Context(), source, options{})
+	if err != nil || report.retryAfter != time.Minute || report.RequirementsLookup != "partial" || len(report.Checks) != 0 {
+		t.Fatalf("checks limited: %+v, %v", report, err)
+	}
+
+	source.snapshot = github.CheckSnapshot{Complete: true, MergeState: "blocked"}
+	source.required = github.Requirements{RetryAfter: time.Minute}
+	_, report, err = observePR(t.Context(), source, options{})
+	if err != nil || report.retryAfter != time.Minute || report.RequirementsLookup != "partial" {
+		t.Fatalf("rules limited: %+v, %v", report, err)
+	}
+}
+
+func TestWatchBacksOffAfterPartialRateLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		source := sampleSource()
+		source.snapshot = github.CheckSnapshot{Complete: true, MergeState: "blocked"}
+		source.required = github.Requirements{RetryAfter: time.Minute, Warnings: []string{"Branch rules rate limited."}}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		var out, stderr bytes.Buffer
+		code := runCLI(ctx, source, []string{"23", "--watch", "--interval", "100ms"}, &out, &stderr)
+		if code != 130 || source.prReads != 1 || !strings.Contains(out.String(), "Branch rules rate limited.") {
+			t.Fatalf("rate limit: exit %d, %d lookups, stdout %q, stderr %q", code, source.prReads, out.String(), stderr.String())
+		}
+	})
+}
 func TestWatchCanBeInterruptedAndValidatesItsInterval(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

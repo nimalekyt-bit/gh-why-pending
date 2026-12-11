@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"time"
 )
 
 type RequiredCheck struct {
@@ -12,9 +13,10 @@ type RequiredCheck struct {
 }
 
 type Requirements struct {
-	Checks   []RequiredCheck
-	Complete bool
-	Warnings []string
+	RetryAfter time.Duration
+	Checks     []RequiredCheck
+	Complete   bool
+	Warnings   []string
 }
 
 func (c *Client) Requirements(ctx context.Context, pr PullRequest) Requirements {
@@ -34,6 +36,10 @@ func (c *Client) Requirements(ctx context.Context, pr PullRequest) Requirements 
 	}
 	if err := c.getJSON(ctx, repo, repo.endpoint("branches/"+branch), &legacy); err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("Could not read classic branch protection: %v", err))
+		result.RetryAfter, _ = RetryDelay(err)
+		if result.RetryAfter > 0 {
+			return result
+		}
 	} else if legacy.Name != pr.BaseRef || legacy.Protection.StatusChecks == nil {
 		result.Warnings = append(result.Warnings, "GitHub did not include classic status-check settings for the base branch.")
 	} else {
@@ -64,6 +70,7 @@ func (c *Client) Requirements(ctx context.Context, pr PullRequest) Requirements 
 	pages, err := getPages[[]rule](ctx, c, repo, repo.endpoint("rules/branches/"+branch))
 	if err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("Could not read active rulesets: %v", err))
+		result.RetryAfter, _ = RetryDelay(err)
 	}
 	for _, page := range pages {
 		for _, rule := range page {

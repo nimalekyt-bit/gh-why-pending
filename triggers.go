@@ -148,7 +148,7 @@ func (m *triggerModel) loadFiles(ctx context.Context) {
 		return
 	}
 	// The PR files endpoint follows the live PR rather than accepting a pinned commit.
-	current, err := m.source.PullRequest(ctx, strconv.Itoa(m.pr.Number), m.pr.Repository.String())
+	current, err := m.source.PullRequest(ctx, strconv.Itoa(m.pr.Number), m.pr.Repository.QualifiedName())
 	if err != nil || current.HeadSHA != m.pr.HeadSHA || current.BaseSHA != m.pr.BaseSHA || current.State != m.pr.State {
 		m.warnings = append(m.warnings, "Could not confirm that the PR stayed on the same commits while reading its files. Try the command again.")
 		return

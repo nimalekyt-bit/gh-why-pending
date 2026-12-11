@@ -28,3 +28,27 @@ func TestWatchRetryUsesGHHTTPFormatsAndRateLimitBackoff(t *testing.T) {
 		}
 	}
 }
+
+func TestPartialRuleLookupStopsAtTheRateLimit(t *testing.T) {
+	pr := checkTestPR()
+	pr.BaseRef = "main"
+	client := withCalls(t, call{
+		args:   apiArgs("github.com", "repos/team/project/branches/main", false),
+		stderr: "gh: Too Many Requests (HTTP 429)", err: errors.New("exit status 1"),
+	})
+	requirements := client.Requirements(t.Context(), pr)
+	if requirements.Complete || requirements.RetryAfter != time.Minute || len(requirements.Warnings) != 1 {
+		t.Fatalf("requirements: %+v", requirements)
+	}
+}
+
+func TestPartialCheckSnapshotCarriesRateLimitBackoff(t *testing.T) {
+	client := withCalls(t,
+		call{args: checkArguments(false), stdout: checkResponse(false, "")},
+		call{args: checkArguments(true), stderr: "gh: Too Many Requests (HTTP 429)", err: errors.New("exit status 1")},
+	)
+	snapshot, err := client.Checks(t.Context(), checkTestPR())
+	if err != nil || snapshot.Complete || snapshot.RetryAfter != time.Minute || len(snapshot.Warnings) != 1 {
+		t.Fatalf("check snapshot: %+v, %v", snapshot, err)
+	}
+}

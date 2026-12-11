@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var ErrPullRequestChanged = errors.New("the pull request changed during the check lookup")
@@ -58,6 +59,7 @@ func (check Check) ActionsJob(pr PullRequest) (JobRef, bool) {
 }
 
 type CheckSnapshot struct {
+	RetryAfter        time.Duration
 	MergeQueueEnabled bool
 	Checks            []Check
 	MergeSHA          string
@@ -244,6 +246,7 @@ func (c *Client) Checks(ctx context.Context, pr PullRequest) (CheckSnapshot, err
 		}
 		if err != nil {
 			head.Complete = false
+			head.RetryAfter, _ = RetryDelay(err)
 			head.Warnings = append(head.Warnings, fmt.Sprintf("Could not read merge queue checks. Showing the PR head checks. %v", err))
 			return head, nil
 		}
@@ -263,6 +266,7 @@ func (c *Client) Checks(ctx context.Context, pr PullRequest) (CheckSnapshot, err
 	}
 	if err != nil {
 		head.Complete = false
+		head.RetryAfter, _ = RetryDelay(err)
 		head.Warnings = append(head.Warnings, fmt.Sprintf("Could not read checks on the test merge commit: %v", err))
 		return head, nil
 	}

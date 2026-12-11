@@ -59,6 +59,7 @@ func (check Check) ActionsJob(pr PullRequest) (JobRef, bool) {
 }
 
 type CheckSnapshot struct {
+	ReviewPolicy      ReviewPolicy
 	RetryAfter        time.Duration
 	MergeQueueEnabled bool
 	Checks            []Check
@@ -96,13 +97,14 @@ query($owner: String!, $repo: String!, $number: Int!, $merge: Boolean!, $endCurs
 }
 `
 
-const queueMetadata = `isInMergeQueue isMergeQueueEnabled mergeQueueEntry { state position headCommit { oid } }`
+const queueMetadata = `isInMergeQueue isMergeQueueEnabled mergeQueueEntry { state position headCommit { oid } }` + classicReviewFields
 
 const queueCheckQuery = `
 query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       headRefOid baseRefName baseRefOid state isDraft mergeStateStatus reviewDecision isInMergeQueue isMergeQueueEnabled
+` + classicReviewFields + `
       mergeQueueEntry { state position headCommit { oid ...Evidence } }
     }
   }
@@ -165,6 +167,7 @@ type checkCommit struct {
 }
 
 type checkPull struct {
+	BaseRef              struct{ BranchProtectionRule *classicReviewRule }
 	IsMergeQueueEnabled  bool
 	HeadRefOID           string
 	BaseRefName          string
@@ -280,6 +283,7 @@ func (c *Client) Checks(ctx context.Context, pr PullRequest) (CheckSnapshot, err
 	}
 	head.MergeState, head.ReviewDecision, head.Draft = merge.MergeState, merge.ReviewDecision, merge.Draft
 	head.MergeQueueEnabled = merge.MergeQueueEnabled
+	head.ReviewPolicy = merge.ReviewPolicy
 	return head, nil
 }
 
@@ -355,6 +359,7 @@ func (snapshot *CheckSnapshot) updateMergeMetadata(current checkPull) {
 	snapshot.Draft = current.IsDraft
 	snapshot.Merged = current.State == "MERGED"
 	snapshot.MergeQueueEnabled = current.IsMergeQueueEnabled
+	snapshot.ReviewPolicy = current.BaseRef.BranchProtectionRule.reviewPolicy()
 }
 
 func (snapshot *CheckSnapshot) appendChecks(commit checkCommit) {

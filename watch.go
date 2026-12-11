@@ -111,12 +111,14 @@ func sameWatchState(previous, current prReport) bool {
 		previous.HeadSHA != current.HeadSHA || previous.CheckCommit != current.CheckCommit ||
 		current.CheckCommit == "merge" && previous.MergeSHA != current.MergeSHA ||
 		(previous.retryAfter > 0) != (current.retryAfter > 0) ||
+		previous.ReviewPolicy != current.ReviewPolicy ||
 		previous.ChecksComplete != current.ChecksComplete || previous.RequirementsLookup != current.RequirementsLookup {
 		return false
 	}
 	return slices.EqualFunc(a.Blockers, b.Blockers, func(x, y mergeBlocker) bool {
 		return x.Code == y.Code && x.Check == y.Check && x.CheckKind == y.CheckKind &&
-			x.CheckState == y.CheckState && x.AppID == y.AppID && x.URL == y.URL
+			x.CheckState == y.CheckState && x.AppID == y.AppID && x.URL == y.URL &&
+			slices.Equal(x.ReviewThreads, y.ReviewThreads)
 	})
 }
 

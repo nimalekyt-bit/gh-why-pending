@@ -13,34 +13,36 @@ import (
 )
 
 type testSource struct {
-	groupRuns    []github.Run
-	groupSHA     string
-	pr           github.PullRequest
-	nextPR       *github.PullRequest
-	prErr        error
-	prReads      int
-	workflows    map[string]string
-	catalog      map[string][]github.WorkflowFile
-	catalogReads int
-	snapshot     github.CheckSnapshot
-	checkErrors  []error
-	required     github.Requirements
-	reviews      *github.ReviewDetails
-	reviewErr    error
-	reviewReads  int
-	files        github.FileList
-	fileReads    int
-	runs         []github.Run
-	runRecords   map[int64]github.Run
-	runsErr      error
-	targetRuns   []github.Run
-	targetErr    error
-	jobs         []github.Job
-	jobRecords   map[github.JobRef]github.Job
-	checkHistory []github.HistoricalCheck
-	jobRun       int64
-	message      string
-	commitReads  int
+	reviewThreads     []github.ReviewThread
+	reviewThreadReads int
+	groupRuns         []github.Run
+	groupSHA          string
+	pr                github.PullRequest
+	nextPR            *github.PullRequest
+	prErr             error
+	prReads           int
+	workflows         map[string]string
+	catalog           map[string][]github.WorkflowFile
+	catalogReads      int
+	snapshot          github.CheckSnapshot
+	checkErrors       []error
+	required          github.Requirements
+	reviews           *github.ReviewDetails
+	reviewErr         error
+	reviewReads       int
+	files             github.FileList
+	fileReads         int
+	runs              []github.Run
+	runRecords        map[int64]github.Run
+	runsErr           error
+	targetRuns        []github.Run
+	targetErr         error
+	jobs              []github.Job
+	jobRecords        map[github.JobRef]github.Job
+	checkHistory      []github.HistoricalCheck
+	jobRun            int64
+	message           string
+	commitReads       int
 
 	workflowStates     map[string]string
 	workflowStateErr   error
@@ -150,6 +152,11 @@ func (s *testSource) Checks(context.Context, github.PullRequest) (github.CheckSn
 
 func (s *testSource) Requirements(context.Context, github.PullRequest) github.Requirements {
 	return s.required
+}
+
+func (s *testSource) UnresolvedReviewThreads(context.Context, github.PullRequest) ([]github.ReviewThread, error) {
+	s.reviewThreadReads++
+	return s.reviewThreads, nil
 }
 
 func (s *testSource) Reviews(context.Context, github.PullRequest, string) (github.ReviewDetails, error) {

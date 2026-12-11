@@ -152,6 +152,14 @@ func (report prReport) writeReadiness(text *strings.Builder) {
 			fmt.Fprintf(text, "    %s\n", oneLine(blocker.URL))
 		}
 		writeReviewDetails(text, blocker.Review)
+		for _, thread := range blocker.ReviewThreads {
+			if thread.URL != "" {
+				fmt.Fprintf(text, "    %s\n", oneLine(thread.URL))
+			}
+		}
+	}
+	if readiness.State == "blocked" {
+		writeReviewPolicy(text, report.ReviewPolicy)
 	}
 	if readiness.RequiredTotal > 0 && readiness.RequiredPassed == readiness.RequiredTotal &&
 		report.ChecksComplete && report.RequirementsLookup == "complete" {

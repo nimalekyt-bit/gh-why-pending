@@ -13,6 +13,7 @@ import (
 )
 
 type prReport struct {
+	ReviewPolicy       github.ReviewPolicy `json:"review_policy,omitzero"`
 	retryAfter         time.Duration
 	Readiness          mergeReadiness      `json:"readiness"`
 	Repository         string              `json:"repository"`
@@ -59,8 +60,9 @@ func observePR(ctx context.Context, source githubSource, opts options) (github.P
 		return github.PullRequest{}, prReport{}, err
 	}
 	report := prReport{
-		retryAfter: snapshot.RetryAfter,
-		Repository: pr.Repository.String(), PullRequest: pr.Number, URL: pr.URL,
+		retryAfter:   snapshot.RetryAfter,
+		ReviewPolicy: snapshot.ReviewPolicy,
+		Repository:   pr.Repository.String(), PullRequest: pr.Number, URL: pr.URL,
 		State: pr.State, BaseBranch: pr.BaseRef, HeadSHA: pr.HeadSHA,
 		MergeSHA: snapshot.MergeSHA, MergeState: snapshot.MergeState, CheckCommit: snapshot.Commit,
 		Queue:    snapshot.Queue,
@@ -75,6 +77,7 @@ func observePR(ctx context.Context, source githubSource, opts options) (github.P
 		} else {
 			configured := source.Requirements(ctx, pr)
 			requirements = configured.Checks
+			report.ReviewPolicy = report.ReviewPolicy.Combine(configured.ReviewPolicy)
 			report.retryAfter = configured.RetryAfter
 			if configured.Complete {
 				report.RequirementsLookup = "complete"
@@ -86,6 +89,7 @@ func observePR(ctx context.Context, source githubSource, opts options) (github.P
 	report.Readiness = assessReadiness(pr, snapshot, checks)
 	report.Checks = filterChecks(checks, opts.check, snapshot.Complete)
 	report.Outcome = checksOutcome(report)
+	report.readReviewThreads(ctx, source, pr)
 	return pr, report, nil
 }
 

@@ -196,6 +196,12 @@ func (report prReport) workflowHint(check string) string {
 	if match == nil {
 		return ""
 	}
+	if reason := disabledWorkflowReason(match.WorkflowState); reason != "" {
+		return fmt.Sprintf("GitHub currently marks %s as %s. A maintainer can re-enable it if it should report this check.", match.Path, reason)
+	}
+	if match.WorkflowState == "deleted" {
+		return fmt.Sprintf("GitHub reports %s as deleted. Check whether a replacement workflow should report this check.", match.Path)
+	}
 	var hint string
 	for _, trigger := range match.Triggers {
 		switch trigger.Status {

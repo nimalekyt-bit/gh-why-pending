@@ -114,7 +114,7 @@ Trigger modeling evaluates the current revisions of an open PR on GitHub.com. It
 
 For missing checks, history searches up to five earlier commits in the PR and five commits from the base branch, with up to 100 check entries per commit. Job names inferred from matrices and reusable workflows are hints. Ruleset and check data on GitHub Enterprise Server depend on the server version and account permissions.
 
-When a missing check maps to a workflow candidate, the report checks its current Actions state and suggests how to re-enable a disabled workflow. JSON includes `workflow_state` on the candidate when GitHub returns metadata for its path. The state reflects the current repository setting. Trigger modeling uses the selected commit, and observed runs link to their GitHub execution records.
+When a missing check maps to a workflow candidate, the report checks its current Actions state and suggests how to re-enable a disabled workflow. The candidate can come from current YAML or a previous successful run. JSON includes `workflow_state` when GitHub returns metadata for the path. The state reflects the current repository setting. Trigger modeling uses the selected commit, and observed runs link to their GitHub execution records.
 
 <details>
 <summary>Scope, JSON fields, and exit codes</summary>

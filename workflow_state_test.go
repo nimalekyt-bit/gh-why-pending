@@ -37,6 +37,9 @@ func TestPRReportShowsCurrentDisabledStateWithExistingEvidence(t *testing.T) {
 		len(candidate.Triggers) != 2 || candidate.Triggers[0].Status != "matches" {
 		t.Fatalf("workflow: %+v", candidate)
 	}
+	if len(report.Readiness.Blockers) != 1 || !strings.Contains(report.Readiness.Blockers[0].Next, "build.yml as manually disabled") {
+		t.Fatalf("merge blocker has no workflow state: %+v", report.Readiness)
+	}
 
 	code, out, stderr := runTestCLI(t, source, "23")
 	if code != 0 || stderr != "" || !strings.Contains(out, "currently reports this workflow as manually disabled") ||
@@ -45,6 +48,27 @@ func TestPRReportShowsCurrentDisabledStateWithExistingEvidence(t *testing.T) {
 	}
 }
 
+func TestPRReportUsesACurrentDeletedStateForAHistoricalWorkflow(t *testing.T) {
+	source := missingWorkflowSource()
+	const path = ".github/workflows/old-build.yml"
+	source.catalog = nil
+	source.checkHistory = []github.HistoricalCheck{{
+		Commit: "old-head", Source: "pull_request",
+		Check: github.Check{Name: "Build", Kind: "check_run", App: "github-actions",
+			State: "success", URL: "https://github.com/octo/project/actions/runs/100/job/200"},
+	}}
+	source.runRecords = map[int64]github.Run{100: {ID: 100, Path: path}}
+	source.workflowStates = map[string]string{path: "deleted"}
+
+	report := jsonPRReport(t, source, "23")
+	if len(report.Workflows) != 1 || report.Workflows[0].Path != path || report.Workflows[0].WorkflowState != "deleted" ||
+		len(report.Workflows[0].Triggers) != 0 || !slices.Equal(report.Workflows[0].PreviousNames, []string{"Build"}) {
+		t.Fatalf("history-only workflow: %+v", report.Workflows)
+	}
+	if len(report.Readiness.Blockers) != 1 || !strings.Contains(report.Readiness.Blockers[0].Next, "as deleted") {
+		t.Fatalf("merge blocker has no deletion evidence: %+v", report.Readiness)
+	}
+}
 func TestPRReportLeavesWorkflowStateUnknownAfterLookupFailure(t *testing.T) {
 	source := missingWorkflowSource()
 	source.workflowStateErr = github.ErrNotFound

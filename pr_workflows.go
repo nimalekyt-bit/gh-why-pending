@@ -84,6 +84,18 @@ func discoverWorkflows(ctx context.Context, model *triggerModel, names []string,
 
 	var unmatched []string
 	for _, name := range names {
+		if path := history[name]; path != "" {
+			candidate := candidates[path]
+			if candidate == nil {
+				candidate = &workflowDiagnosis{Path: path, Triggers: []trigger{}}
+				candidates[path] = candidate
+				warnings = append(warnings, fmt.Sprintf("GitHub did not return a current workflow definition for the historical path %s.", path))
+			}
+			if !slices.Contains(candidate.CheckNames, name) && !slices.Contains(candidate.PreviousNames, name) {
+				candidate.PreviousNames = append(candidate.PreviousNames, name)
+			}
+			matched[name] = true
+		}
 		if !matched[name] {
 			unmatched = append(unmatched, name)
 		}
@@ -120,24 +132,32 @@ func discoverWorkflows(ctx context.Context, model *triggerModel, names []string,
 }
 
 func writeWorkflowState(text *strings.Builder, state string) {
-	var disabled string
 	switch state {
 	case "", "active":
 		return
-	case "disabled_manually":
-		disabled = "manually disabled"
-	case "disabled_inactivity":
-		disabled = "disabled for inactivity"
-	case "disabled_fork":
-		disabled = "disabled in this fork"
 	case "deleted":
 		fmt.Fprintln(text, "    GitHub Actions currently reports this workflow as deleted.")
 		fmt.Fprintln(text, "    Check whether a replacement workflow should report this check.")
 		return
-	default:
+	}
+	disabled := disabledWorkflowReason(state)
+	if disabled == "" {
 		fmt.Fprintf(text, "    GitHub Actions currently reports state %q.\n", oneLine(state))
 		return
 	}
 	fmt.Fprintf(text, "    GitHub Actions currently reports this workflow as %s.\n", disabled)
 	fmt.Fprintln(text, "    If this workflow should run, a repository maintainer can re-enable it from the Actions page.")
+}
+
+func disabledWorkflowReason(state string) string {
+	switch state {
+	case "disabled_manually":
+		return "manually disabled"
+	case "disabled_inactivity":
+		return "disabled for inactivity"
+	case "disabled_fork":
+		return "disabled in this fork"
+	default:
+		return ""
+	}
 }

@@ -1,0 +1,5 @@
+/gh-why-pending
+/gh-why-pending.exe
+/dist/
+*.test
+coverage.out

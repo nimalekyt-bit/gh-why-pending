@@ -13,13 +13,16 @@ func TestFocusedWorkflowOnlyReadsDeploymentsForConfirmedWaitingRuns(t *testing.T
 	source := sampleSource()
 	waiting := github.Run{
 		ID: 22, Path: ".github/workflows/deploy.yml", Event: pullRequest, Status: "waiting",
-		HeadSHA: "head", HeadBranch: "feature", HeadRepository: "octo/project", PullRequests: []int{23},
+		HeadSHA: "head", HeadBranch: "feature", HeadRepository: "octo/project",
+		PullRequests: []github.RunPullRequest{{Number: 23, BaseRepository: "octo/project"}},
 	}
-	sameHead, complete, approval := waiting, waiting, waiting
+	sameHead, complete, approval, foreign := waiting, waiting, waiting, waiting
 	sameHead.ID, sameHead.PullRequests = 23, nil
 	complete.ID, complete.Status, complete.Conclusion = 24, "completed", "success"
 	approval.ID, approval.Status, approval.Conclusion = 25, "completed", "action_required"
-	source.runs = []github.Run{sameHead, approval, complete, waiting}
+	foreign.ID = 26
+	foreign.PullRequests = []github.RunPullRequest{{Number: 23, HeadSHA: "head", BaseRepositoryURL: "https://api.github.com/repos/another/project"}}
+	source.runs = []github.Run{sameHead, approval, complete, waiting, foreign}
 	source.pendingDeployments = map[int64][]github.PendingDeployment{
 		22: {{Environment: "preview", WaitTimerMinutes: 5}},
 		25: {{Environment: "production", HasReviewers: true}},
@@ -48,8 +51,9 @@ func TestOverviewNamesDeploymentProtectionForConfirmedCheck(t *testing.T) {
 	}
 	source.snapshot = github.CheckSnapshot{Complete: true, Commit: "head", MergeState: "blocked", Checks: []github.Check{check}}
 	source.runRecords = map[int64]github.Run{
-		22: {ID: 22, Event: pullRequest, HeadSHA: "head", PullRequests: []int{23}, Status: "waiting",
-			URL: "https://github.com/octo/project/actions/runs/22"},
+		22: {ID: 22, Event: pullRequest, HeadSHA: "head", Status: "waiting",
+			PullRequests: []github.RunPullRequest{{Number: 23, BaseRepositoryURL: "https://api.github.com/repos/octo/project"}},
+			URL:          "https://github.com/octo/project/actions/runs/22"},
 	}
 	canApprove := true
 	source.pendingDeployments = map[int64][]github.PendingDeployment{
@@ -63,12 +67,24 @@ func TestOverviewNamesDeploymentProtectionForConfirmedCheck(t *testing.T) {
 		t.Fatalf("overview: %+v, reads: %v", got, source.deploymentReads)
 	}
 
-	source.deploymentReads = nil
-	source.runRecords[22] = github.Run{ID: 22, Event: pullRequest, HeadSHA: "another-sha", PullRequests: []int{23}, Status: "waiting"}
-	stale := jsonPRReport(t, source, "23")
-	if len(source.deploymentReads) != 0 || stale.Checks[0].DeploymentRun != nil ||
-		!strings.Contains(stale.Readiness.Blockers[0].Next, "finish") {
-		t.Fatalf("stale run was treated as confirmed: %+v, reads: %v", stale, source.deploymentReads)
+	for _, tt := range []struct {
+		name string
+		pull github.RunPullRequest
+	}{
+		{"stale", github.RunPullRequest{Number: 23, HeadSHA: "another-sha"}},
+		{"foreign", github.RunPullRequest{Number: 23, HeadSHA: "head", BaseRepositoryURL: "https://api.github.com/repos/another/project"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			source.deploymentReads = nil
+			run := source.runRecords[22]
+			run.PullRequests = []github.RunPullRequest{tt.pull}
+			source.runRecords[22] = run
+			got := jsonPRReport(t, source, "23")
+			if len(source.deploymentReads) != 0 || got.Checks[0].DeploymentRun != nil ||
+				!strings.Contains(got.Readiness.Blockers[0].Next, "finish") {
+				t.Fatalf("unrelated run was treated as confirmed: %+v, reads: %v", got, source.deploymentReads)
+			}
+		})
 	}
 }
 
@@ -76,7 +92,7 @@ func TestPendingDeploymentLookupFailuresKeepTheConfirmedWorkflowRun(t *testing.T
 	source := sampleSource()
 	source.runs = []github.Run{{
 		ID: 22, Path: ".github/workflows/deploy.yml", Event: pullRequest, Status: "waiting",
-		HeadSHA: "head", PullRequests: []int{23},
+		HeadSHA: "head", PullRequests: []github.RunPullRequest{{Number: 23}},
 	}}
 	source.pendingDeploymentErr = errors.New("HTTP 403: access denied")
 	got := jsonReport(t, source, "23", "--workflow", "deploy.yml", "--event", "pull_request")

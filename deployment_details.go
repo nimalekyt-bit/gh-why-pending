@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/nimalekyt-bit/gh-why-pending/internal/github"
@@ -104,11 +103,7 @@ func (report prReport) confirmsDeploymentRun(pr github.PullRequest, run github.R
 	}
 	switch run.Event {
 	case pullRequest, pullRequestTarget:
-		head := run.PullRequestHeads[pr.Number]
-		if head == "" {
-			head = run.HeadSHA
-		}
-		return slices.Contains(run.PullRequests, pr.Number) && head == pr.HeadSHA
+		return run.MatchesPullRequest(pr)
 	case mergeGroup:
 		return false
 	default:

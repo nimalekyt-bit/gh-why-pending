@@ -24,7 +24,7 @@ func TestQueuedPRDiagnosesMissingMergeGroupTrigger(t *testing.T) {
 		"group": {{Path: path, Data: []byte("on: pull_request\njobs:\n  test:\n    name: Test\n")}},
 	}
 	source.groupRuns = []github.Run{
-		{ID: 100, Path: path, Event: mergeGroup, HeadSHA: "different-group", PullRequests: []int{23}},
+		{ID: 100, Path: path, Event: mergeGroup, HeadSHA: "different-group", PullRequests: []github.RunPullRequest{{Number: 23}}},
 	}
 	got := jsonPRReport(t, source, "23")
 	if got.CheckCommit != mergeGroup || got.Activity != checksRequested || got.Queue == nil ||

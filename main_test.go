@@ -223,10 +223,10 @@ func TestCLIDiagnosesPathFilter(t *testing.T) {
 func TestCLIReportsObservedRunAndJobName(t *testing.T) {
 	source := sampleSource()
 	source.runs = []github.Run{
-		{ID: 21, Path: workflowDirectory + "ci.yml", Event: pullRequest, HeadSHA: "head", PullRequests: []int{24}},
-		{ID: 22, Path: workflowDirectory + "ci.yml", Event: "push", HeadSHA: "head", PullRequests: []int{23}},
+		{ID: 21, Path: workflowDirectory + "ci.yml", Event: pullRequest, HeadSHA: "head", PullRequests: []github.RunPullRequest{{Number: 24}}},
+		{ID: 22, Path: workflowDirectory + "ci.yml", Event: "push", HeadSHA: "head", PullRequests: []github.RunPullRequest{{Number: 23}}},
 		{ID: 23, Path: workflowDirectory + "ci.yml@refs/pull/23/merge", Event: pullRequest, HeadSHA: "head",
-			HeadRepository: "octo/project", Status: "completed", Conclusion: "success", PullRequests: []int{23}},
+			HeadRepository: "octo/project", Status: "completed", Conclusion: "success", PullRequests: []github.RunPullRequest{{Number: 23}}},
 	}
 	source.jobs = []github.Job{{Name: "build", Status: "completed", Conclusion: "success"}}
 	got := jsonReport(t, source, "23", "-w", "ci.yml", "--check", "old build")
@@ -260,12 +260,17 @@ func TestCLILinksTargetRunByPRHeadMetadata(t *testing.T) {
 	source := sampleSource()
 	path := workflowDirectory + "ci.yml"
 	source.runs = []github.Run{
-		{ID: 60, Path: path, Event: pullRequest, HeadSHA: "head", PullRequests: []int{23}, CreatedAt: time.Unix(20, 0)},
+		{ID: 60, Path: path, Event: pullRequest, HeadSHA: "head", PullRequests: []github.RunPullRequest{{Number: 23}}, CreatedAt: time.Unix(20, 0)},
 	}
 	current := github.Run{ID: 50, Path: path, Event: pullRequestTarget, HeadSHA: "execution-sha",
-		PullRequests: []int{23}, PullRequestHeads: map[int]string{23: "head"}, CreatedAt: time.Unix(21, 0)}
+		CreatedAt: time.Unix(21, 0),
+		PullRequests: []github.RunPullRequest{
+			{Number: 23, HeadSHA: "head", BaseRepositoryURL: "https://api.github.com/repos/octo/project"},
+			{Number: 23, HeadSHA: "another-sha", BaseRepository: "another/project"},
+		},
+	}
 	old := github.Run{ID: 61, Path: path, Event: pullRequestTarget, HeadSHA: "execution-sha",
-		PullRequests: []int{23}, PullRequestHeads: map[int]string{23: "old-head"}, CreatedAt: time.Unix(24, 0)}
+		PullRequests: []github.RunPullRequest{{Number: 23, HeadSHA: "old-head"}}, CreatedAt: time.Unix(24, 0)}
 	source.targetRuns = []github.Run{old, current, current}
 	got := jsonReport(t, source, "-w", "ci.yml", "--check", "build")
 	if got.Outcome != "run_observed" || len(got.ObservedRuns) != 2 || got.ObservedRuns[0].ID != 50 || source.jobRun != 50 {
@@ -277,7 +282,7 @@ func TestCLIKeepsRunEvidenceAfterPartialLookup(t *testing.T) {
 	source := sampleSource()
 	source.targetErr = errors.New("target lookup failed")
 	source.runs = []github.Run{
-		{ID: 60, Path: workflowDirectory + "ci.yml", Event: pullRequest, HeadSHA: "head", PullRequests: []int{23}},
+		{ID: 60, Path: workflowDirectory + "ci.yml", Event: pullRequest, HeadSHA: "head", PullRequests: []github.RunPullRequest{{Number: 23}}},
 	}
 	got := jsonReport(t, source, "-w", "ci.yml")
 	if got.Outcome != "run_observed" || got.RunLookup != "partial" || len(got.Warnings) != 1 {

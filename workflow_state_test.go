@@ -18,7 +18,7 @@ func missingWorkflowSource() *testSource {
 	}
 	source.catalog = map[string][]github.WorkflowFile{"merge": files, "default": files}
 	source.runs = []github.Run{{
-		ID: 123, Event: "pull_request", Path: files[0].Path, HeadSHA: "head", Status: "queued", PullRequests: []int{23},
+		ID: 123, Event: "pull_request", Path: files[0].Path, HeadSHA: "head", Status: "queued", PullRequests: []github.RunPullRequest{{Number: 23}},
 	}}
 	return source
 }

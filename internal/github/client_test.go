@@ -55,7 +55,7 @@ func TestPullRequestReadsPinnedMetadata(t *testing.T) {
 		args: apiArgs("ghe.example.com", "repos/old-team/project/pulls/23", false),
 		stdout: `{
 			"number":23,"html_url":"https://ghe.example.com/team/project/pull/23","state":"open",
-			"base":{"ref":"release/1","sha":"base-sha","repo":{"full_name":"team/project"}},
+			"base":{"ref":"release/1","sha":"base-sha","repo":{"full_name":"team/project","id":431}},
 			"head":{"ref":"fix-branch","sha":"head-sha","repo":{"full_name":"fork/project"}},
 			"merge_commit_sha":"merge-sha","mergeable":true,"changed_files":3,"commits":1
 		}`,
@@ -64,7 +64,7 @@ func TestPullRequestReadsPinnedMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pr.Repository.String() != "ghe.example.com/team/project" || pr.Number != 23 || pr.State != "open" ||
+	if pr.Repository.String() != "ghe.example.com/team/project" || pr.RepositoryID != 431 || pr.Number != 23 || pr.State != "open" ||
 		pr.BaseRef != "release/1" || pr.BaseSHA != "base-sha" || pr.HeadRef != "fix-branch" ||
 		pr.HeadSHA != "head-sha" || pr.HeadRepository != "fork/project" ||
 		pr.MergeSHA != "merge-sha" || pr.Mergeable == nil || !*pr.Mergeable ||
@@ -248,7 +248,7 @@ func TestRunsPaginatesByHeadSHA(t *testing.T) {
 	want := Run{
 		ID: 48588722692, Path: ".github/workflows/ci.yml@refs/pull/23/merge", Event: "pull_request",
 		HeadSHA: "head-sha", HeadBranch: "feature", HeadRepository: "author/project", URL: "https://github.com/team/project/actions/runs/48588722692",
-		Status: "completed", Conclusion: "success", PullRequests: []int{23},
+		Status: "completed", Conclusion: "success", PullRequests: []RunPullRequest{{Number: 23}},
 	}
 	if !reflect.DeepEqual(runs[0], want) || runs[1].Event != "pull_request_target" {
 		t.Fatalf("runs = %+v, want first run %+v", runs, want)
@@ -265,7 +265,11 @@ func TestTargetRunsFindsLinkedPRHeadWhenTopLevelSHAIsDifferent(t *testing.T) {
 		stdout: `{"workflow_runs":[
 			{"id":48784145480,"event":"pull_request_target","created_at":"2026-12-11T12:37:46Z",
 			 "head_sha":"base-commit","head_branch":"topic/feature",
-			 "pull_requests":[{"number":140266,"head":{"sha":"pr-head"}},{"number":140267,"head":null}]}
+			 "pull_requests":[
+				{"number":140266,"head":{"sha":"pr-head"},"base":{"repo":{"url":"https://api.github.com/repos/example/project"}}},
+				{"number":140266,"head":{"sha":"foreign-head"},"base":{"repo":{"id":51,"name":"project","owner":{"login":"foreign"}}}},
+				{"number":140267,"head":null}
+			 ]}
 		]}`,
 	})
 	got, err := client.TargetRuns(context.Background(), pr)
@@ -276,10 +280,13 @@ func TestTargetRunsFindsLinkedPRHeadWhenTopLevelSHAIsDifferent(t *testing.T) {
 		ID: 48784145480, Event: "pull_request_target",
 		CreatedAt: time.Date(2026, 12, 11, 12, 37, 46, 0, time.UTC),
 		HeadSHA:   "base-commit", HeadBranch: "topic/feature",
-		PullRequests:     []int{140266, 140267},
-		PullRequestHeads: map[int]string{140266: "pr-head"},
+		PullRequests: []RunPullRequest{
+			{Number: 140266, HeadSHA: "pr-head", BaseRepositoryURL: "https://api.github.com/repos/example/project"},
+			{Number: 140266, HeadSHA: "foreign-head", BaseRepositoryID: 51, BaseRepository: "foreign/project"},
+			{Number: 140267},
+		},
 	}
-	if !reflect.DeepEqual(got[0], want) {
+	if !reflect.DeepEqual(got[0], want) || !got[0].MatchesPullRequest(pr) {
 		t.Fatalf("target run = %+v, want %+v", got[0], want)
 	}
 }

@@ -16,6 +16,7 @@ const workflowDirectory = ".github/workflows/"
 
 type PullRequest struct {
 	Repository     Repository
+	RepositoryID   int64
 	Number         int
 	URL            string
 	State          string
@@ -34,7 +35,11 @@ type gitSide struct {
 	Ref  string `json:"ref"`
 	SHA  string `json:"sha"`
 	Repo struct {
-		FullName string `json:"full_name"`
+		ID       int64                  `json:"id"`
+		FullName string                 `json:"full_name"`
+		URL      string                 `json:"url"`
+		Name     string                 `json:"name"`
+		Owner    struct{ Login string } `json:"owner"`
 	} `json:"repo"`
 }
 
@@ -72,7 +77,7 @@ func (c *Client) PullRequest(ctx context.Context, selector, repoOverride string)
 		repo = canonical
 	}
 	return PullRequest{
-		Repository: repo, Number: data.Number, URL: data.URL, State: data.State,
+		Repository: repo, RepositoryID: data.Base.Repo.ID, Number: data.Number, URL: data.URL, State: data.State,
 		BaseRef: data.Base.Ref, BaseSHA: data.Base.SHA, HeadRef: data.Head.Ref, HeadSHA: data.Head.SHA,
 		HeadRepository: data.Head.Repo.FullName, MergeSHA: data.MergeSHA, Mergeable: data.Mergeable,
 		ChangedFiles: data.ChangedFiles, Commits: data.Commits,

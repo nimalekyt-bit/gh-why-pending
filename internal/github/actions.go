@@ -5,22 +5,76 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
 type Run struct {
-	ID               int64
-	Path             string
-	URL              string
-	Event            string
-	Status           string
-	Conclusion       string
-	CreatedAt        time.Time
-	HeadSHA          string
-	HeadRepository   string
-	HeadBranch       string
-	PullRequests     []int
-	PullRequestHeads map[int]string
+	ID             int64
+	Path           string
+	URL            string
+	Event          string
+	Status         string
+	Conclusion     string
+	CreatedAt      time.Time
+	HeadSHA        string
+	HeadRepository string
+	HeadBranch     string
+	PullRequests   []RunPullRequest
+}
+
+type RunPullRequest struct {
+	Number            int
+	HeadSHA           string
+	BaseRepository    string
+	BaseRepositoryURL string
+	BaseRepositoryID  int64
+}
+
+// MatchesPullRequest confirms the PR revision and any available base repository identity.
+func (run Run) MatchesPullRequest(pr PullRequest) bool {
+	if pr.Number <= 0 || pr.HeadSHA == "" {
+		return false
+	}
+	var legacyMatch, baseIdentified bool
+	for _, pull := range run.PullRequests {
+		head := pull.HeadSHA
+		if head == "" {
+			head = run.HeadSHA
+		}
+		if pull.Number != pr.Number || head != pr.HeadSHA {
+			continue
+		}
+		if pull.BaseRepository == "" && pull.BaseRepositoryURL == "" && pull.BaseRepositoryID == 0 {
+			legacyMatch = true
+			continue
+		}
+		baseIdentified = true
+		if pull.matchesBaseRepository(pr) {
+			return true
+		}
+	}
+	return legacyMatch && !baseIdentified
+}
+
+func (pull RunPullRequest) matchesBaseRepository(pr PullRequest) bool {
+	if pull.BaseRepositoryID != 0 && pr.RepositoryID != 0 && pull.BaseRepositoryID != pr.RepositoryID {
+		return false
+	}
+	fullName := pr.Repository.Owner + "/" + pr.Repository.Name
+	if pull.BaseRepository != "" && !strings.EqualFold(pull.BaseRepository, fullName) {
+		return false
+	}
+	if pull.BaseRepositoryURL == "" {
+		return pull.BaseRepository != "" || pr.RepositoryID != 0 && pull.BaseRepositoryID == pr.RepositoryID
+	}
+	endpoint, err := url.Parse(pull.BaseRepositoryURL)
+	if err != nil || endpoint.Scheme != "https" || endpoint.User != nil {
+		return false
+	}
+	host, path := pr.Repository.hostname(), strings.TrimSuffix(endpoint.Path, "/")
+	return strings.EqualFold(endpoint.Host, "api."+host) && strings.EqualFold(path, "/repos/"+fullName) ||
+		strings.EqualFold(endpoint.Host, host) && strings.EqualFold(path, "/api/v3/repos/"+fullName)
 }
 
 type runResponse struct {
@@ -37,10 +91,9 @@ type runResponse struct {
 		FullName string `json:"full_name"`
 	} `json:"head_repository"`
 	PullRequests []struct {
-		Number int `json:"number"`
-		Head   struct {
-			SHA string `json:"sha"`
-		} `json:"head"`
+		Number int     `json:"number"`
+		Head   gitSide `json:"head"`
+		Base   gitSide `json:"base"`
 	} `json:"pull_requests"`
 }
 
@@ -169,13 +222,15 @@ func (item runResponse) run() Run {
 		HeadRepository: item.HeadRepository.FullName, HeadBranch: item.HeadBranch,
 	}
 	for _, pull := range item.PullRequests {
-		run.PullRequests = append(run.PullRequests, pull.Number)
-		if pull.Head.SHA != "" {
-			if run.PullRequestHeads == nil {
-				run.PullRequestHeads = make(map[int]string)
-			}
-			run.PullRequestHeads[pull.Number] = pull.Head.SHA
+		repo := pull.Base.Repo
+		name := repo.FullName
+		if name == "" && repo.Owner.Login != "" && repo.Name != "" {
+			name = repo.Owner.Login + "/" + repo.Name
 		}
+		run.PullRequests = append(run.PullRequests, RunPullRequest{
+			Number: pull.Number, HeadSHA: pull.Head.SHA, BaseRepository: name,
+			BaseRepositoryURL: repo.URL, BaseRepositoryID: repo.ID,
+		})
 	}
 	return run
 }

@@ -207,14 +207,7 @@ func associateRuns(pr github.PullRequest, opts options, runs []github.Run, group
 				continue
 			}
 			association = mergeGroup
-		case slices.Contains(run.PullRequests, pr.Number):
-			headSHA := run.PullRequestHeads[pr.Number]
-			if headSHA == "" {
-				headSHA = run.HeadSHA
-			}
-			if headSHA != pr.HeadSHA {
-				continue
-			}
+		case run.MatchesPullRequest(pr):
 			association = pullRequest
 		case len(run.PullRequests) == 0 && run.HeadSHA == pr.HeadSHA && run.HeadBranch == pr.HeadRef &&
 			run.HeadRepository != "" && strings.EqualFold(run.HeadRepository, pr.HeadRepository):

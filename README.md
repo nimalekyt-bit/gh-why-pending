@@ -30,7 +30,7 @@ cli/cli#15293  Changes requested in review
   All 3 required checks passed.
 ```
 
-This excerpt was captured with `v0.5.0`. In your own checkout, run `gh why-pending` to inspect the current branch's PR. From elsewhere, pass a URL or use `-R OWNER/REPO` with a PR number or branch.
+This excerpt was captured with `v0.5.1`. In your own checkout, run `gh why-pending` to inspect the current branch's PR. From elsewhere, pass a URL or use `-R OWNER/REPO` with a PR number or branch.
 
 ## Demo
 

@@ -15,6 +15,7 @@ type triggerModel struct {
 	source   githubSource
 	pr       github.PullRequest
 	opts     options
+	groupSHA string
 	files    github.FileList
 	readDiff bool
 	readHead bool
@@ -27,6 +28,13 @@ func (m *triggerModel) revision(ctx context.Context, event string) trigger {
 	if !strings.EqualFold(m.pr.Repository.Host, "github.com") {
 		return entry.unknown("unsupported_host",
 			"The trigger model follows GitHub.com behavior. Other hosts can apply different rules.", "")
+	}
+	if event == mergeGroup {
+		if m.groupSHA == "" {
+			return entry.unknown("merge_group_unavailable", "GitHub did not supply an active merge group commit for this PR.", "")
+		}
+		entry.WorkflowSHA = m.groupSHA
+		return entry
 	}
 	if event == pullRequest && m.pr.Mergeable != nil && !*m.pr.Mergeable {
 		entry.Result = workflow.Result{
@@ -101,6 +109,9 @@ func (m *triggerModel) evaluateYAML(ctx context.Context, entry trigger, data []b
 		}
 	}
 	entry.Next = triggerAdvice(entry.Reason)
+	if entry.Event == mergeGroup && entry.Reason == "event_not_configured" {
+		entry.Next = "Add a merge_group trigger for required checks that must run in the merge queue."
+	}
 	return entry
 }
 

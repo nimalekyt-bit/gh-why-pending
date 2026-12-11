@@ -40,8 +40,8 @@ type Result struct {
 // Evaluate describes how the supplied workflow revision would handle this PR
 // event. GitHub's workflow runs are separate evidence of what actually happened.
 func Evaluate(data []byte, input Input) (Result, error) {
-	if input.Event != "pull_request" && input.Event != "pull_request_target" {
-		return Result{}, fmt.Errorf("unsupported PR event %q", input.Event)
+	if input.Event != "pull_request" && input.Event != "pull_request_target" && input.Event != "merge_group" {
+		return Result{}, fmt.Errorf("unsupported workflow event %q", input.Event)
 	}
 	trigger, err := parseTrigger(data, input.Event)
 	if err != nil {
@@ -67,6 +67,9 @@ func Evaluate(data []byte, input Input) (Result, error) {
 
 	if input.Activity == "" {
 		input.Activity = "synchronize"
+		if input.Event == "merge_group" {
+			input.Activity = "checks_requested"
+		}
 	}
 	if !slices.Contains(trigger.activities, input.Activity) {
 		detail := fmt.Sprintf("Activity %q is outside the default %s activities (%s).", input.Activity, event, strings.Join(trigger.activities, ", "))
@@ -168,6 +171,9 @@ func parseTrigger(data []byte, event string) (eventTrigger, error) {
 		line:       entry.line,
 		activities: []string{"opened", "synchronize", "reopened"},
 	}
+	if event == "merge_group" {
+		trigger.activities = []string{"checks_requested"}
+	}
 	if on.value.Kind != yaml.MappingNode || entry.value.ShortTag() == "!!null" {
 		return trigger, nil
 	}
@@ -181,7 +187,11 @@ func parseTrigger(data []byte, event string) (eventTrigger, error) {
 	for i := 0; i < len(entry.value.Content); i += 2 {
 		key := entry.value.Content[i]
 		switch name := resolveAlias(key).Value; name {
-		case "types", "branches", "branches-ignore", "paths", "paths-ignore":
+		case "types", "branches", "branches-ignore":
+		case "paths", "paths-ignore":
+			if event == "merge_group" {
+				return eventTrigger{}, fmt.Errorf("workflow line %d: unsupported %s filter %q", key.Line, event, name)
+			}
 		default:
 			return eventTrigger{}, fmt.Errorf("workflow line %d: unsupported %s filter %q", key.Line, event, name)
 		}

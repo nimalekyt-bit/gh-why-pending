@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/nimalekyt-bit/gh-why-pending/internal/github"
 )
 
 func (report prReport) write(out io.Writer) error {
@@ -17,6 +19,7 @@ func (report prReport) write(out io.Writer) error {
 	if report.CheckCommit == "merge" {
 		fmt.Fprintf(&text, "Checks on the test merge commit %s\n", shortSHA(report.MergeSHA))
 	}
+	writeQueue(&text, report.Queue)
 
 	counts := report.checkCounts()
 	if len(report.Checks) == 0 {
@@ -64,6 +67,22 @@ func (report prReport) write(out io.Writer) error {
 		if check.Detail != "" {
 			fmt.Fprintf(&text, "    %s\n", oneLine(check.Detail))
 		}
+		writeJobNote(&text, check.Job, "    ")
+		if previous := check.Previous; previous != nil {
+			location := "base branch"
+			if previous.Source == "pull_request" {
+				location = "earlier PR commit"
+			}
+			fmt.Fprintf(&text, "    Previous success on %s %s", location, shortSHA(previous.Commit))
+			workflow := previous.Path
+			if workflow == "" {
+				workflow = previous.Workflow
+			}
+			if workflow != "" {
+				fmt.Fprintf(&text, " [%s]", oneLine(workflow))
+			}
+			fmt.Fprintf(&text, "\n    %s\n", oneLine(previous.URL))
+		}
 		if check.URL != "" {
 			fmt.Fprintf(&text, "    %s\n", oneLine(check.URL))
 		}
@@ -77,12 +96,18 @@ func (report prReport) write(out io.Writer) error {
 		if len(candidate.CheckNames) > 0 {
 			fmt.Fprintf(&text, " [matching job names %s]", oneLine(strings.Join(candidate.CheckNames, ", ")))
 		}
+		if len(candidate.PreviousNames) > 0 {
+			fmt.Fprintf(&text, " [previously reported %s]", oneLine(strings.Join(candidate.PreviousNames, ", ")))
+		}
 		fmt.Fprintln(&text)
 		if len(candidate.ObservedRuns) > 0 {
 			run := candidate.ObservedRuns[0]
 			association := "confirmed PR run"
-			if run.Association == "same_head" {
+			switch run.Association {
+			case "same_head":
 				association = "same-head candidate"
+			case mergeGroup:
+				association = "confirmed merge group run"
 			}
 			fmt.Fprintf(&text, "    %s %s (%s)\n", oneLine(run.Event), runState(run.Status, run.Conclusion), association)
 			if run.URL != "" {
@@ -106,4 +131,19 @@ func statusLabel(state string) string {
 		return "unknown"
 	}
 	return oneLine(strings.ReplaceAll(state, "_", " "))
+}
+
+func writeQueue(text *strings.Builder, queue *github.QueueStatus) {
+	if queue == nil {
+		return
+	}
+	fmt.Fprint(text, "Merge queue")
+	if queue.Position > 0 {
+		fmt.Fprintf(text, " #%d", queue.Position)
+	}
+	fmt.Fprintf(text, " | %s", statusLabel(queue.State))
+	if queue.HeadSHA != "" {
+		fmt.Fprintf(text, " | group %s", shortSHA(queue.HeadSHA))
+	}
+	fmt.Fprintln(text)
 }

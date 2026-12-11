@@ -62,6 +62,13 @@ func (c *Client) TargetRuns(ctx context.Context, pr PullRequest) ([]Run, error) 
 	return c.runs(ctx, pr.Repository, url.Values{"branch": {pr.HeadRef}, "event": {"pull_request_target"}})
 }
 
+func (c *Client) GroupRuns(ctx context.Context, repo Repository, sha string) ([]Run, error) {
+	if sha == "" {
+		return nil, fmt.Errorf("a merge group SHA is required to find its workflow runs")
+	}
+	return c.runs(ctx, repo, url.Values{"head_sha": {sha}, "event": {"merge_group"}})
+}
+
 func (c *Client) runs(ctx context.Context, repo Repository, query url.Values) ([]Run, error) {
 	query.Set("per_page", "100")
 	endpoint := repo.endpoint("actions/runs?" + query.Encode())
@@ -75,31 +82,75 @@ func (c *Client) runs(ctx context.Context, repo Repository, query url.Values) ([
 	var runs []Run
 	for _, page := range pages {
 		for _, item := range page.Runs {
-			run := Run{
-				ID: item.ID, Path: item.Path, URL: item.URL, Event: item.Event,
-				Status: item.Status, Conclusion: item.Conclusion, CreatedAt: item.CreatedAt, HeadSHA: item.HeadSHA,
-				HeadRepository: item.HeadRepository.FullName, HeadBranch: item.HeadBranch,
-			}
-			for _, pull := range item.PullRequests {
-				run.PullRequests = append(run.PullRequests, pull.Number)
-				if pull.Head.SHA != "" {
-					if run.PullRequestHeads == nil {
-						run.PullRequestHeads = make(map[int]string)
-					}
-					run.PullRequestHeads[pull.Number] = pull.Head.SHA
-				}
-			}
-			runs = append(runs, run)
+			runs = append(runs, item.run())
 		}
 	}
 	return runs, nil
 }
 
+func (c *Client) Run(ctx context.Context, repo Repository, runID int64) (Run, error) {
+	if runID <= 0 {
+		return Run{}, fmt.Errorf("a valid GitHub Actions run ID is required")
+	}
+	var item runResponse
+	endpoint := repo.endpoint("actions/runs/" + strconv.FormatInt(runID, 10))
+	if err := c.getJSON(ctx, repo, endpoint, &item); err != nil {
+		return Run{}, err
+	}
+	if item.ID != runID {
+		return Run{}, fmt.Errorf("GitHub returned a different Actions run")
+	}
+	return item.run(), nil
+}
+
+func (item runResponse) run() Run {
+	run := Run{
+		ID: item.ID, Path: item.Path, URL: item.URL, Event: item.Event,
+		Status: item.Status, Conclusion: item.Conclusion, CreatedAt: item.CreatedAt, HeadSHA: item.HeadSHA,
+		HeadRepository: item.HeadRepository.FullName, HeadBranch: item.HeadBranch,
+	}
+	for _, pull := range item.PullRequests {
+		run.PullRequests = append(run.PullRequests, pull.Number)
+		if pull.Head.SHA != "" {
+			if run.PullRequestHeads == nil {
+				run.PullRequestHeads = make(map[int]string)
+			}
+			run.PullRequestHeads[pull.Number] = pull.Head.SHA
+		}
+	}
+	return run
+}
+
 type Job struct {
+	ID         int64  `json:"id"`
+	RunID      int64  `json:"run_id"`
+	Attempt    int    `json:"run_attempt"`
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	URL        string `json:"html_url"`
+	Steps      []Step `json:"steps"`
+}
+
+type Step struct {
+	Name       string `json:"name"`
+	Number     int    `json:"number"`
+	Conclusion string `json:"conclusion"`
+}
+
+func (c *Client) Job(ctx context.Context, ref JobRef) (Job, error) {
+	if ref.JobID <= 0 || ref.RunID <= 0 {
+		return Job{}, fmt.Errorf("a valid GitHub Actions job reference is required")
+	}
+	var job Job
+	endpoint := ref.Repository.endpoint("actions/jobs/" + strconv.FormatInt(ref.JobID, 10))
+	if err := c.getJSON(ctx, ref.Repository, endpoint, &job); err != nil {
+		return Job{}, err
+	}
+	if job.ID != ref.JobID || job.RunID != ref.RunID {
+		return Job{}, fmt.Errorf("GitHub returned a different Actions job or run")
+	}
+	return job, nil
 }
 
 func (c *Client) Jobs(ctx context.Context, repo Repository, runID int64) ([]Job, error) {

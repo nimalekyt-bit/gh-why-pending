@@ -9,6 +9,8 @@
 - Review blockers show visible branch requirements and link to unresolved review threads when the rules require those threads to be resolved.
 - Use `--watch --timeout 10m` to bound the wait. Reaching the deadline returns exit code `124`.
 - Watch polls reuse complete branch rules briefly and refresh them before reporting that the PR is ready.
+- Start from a public PR URL in any directory with the updated quickstart and copyable examples.
+- Release publication checks the staged binaries on all six target platforms. GitHub attests the immutable release.
 
 ### Upgrade
 

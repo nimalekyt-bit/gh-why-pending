@@ -98,6 +98,7 @@ gh why-pending 123 --json --exit-code
 | --- | --- |
 | **What blocks the merge** | GitHub's merge state, draft and review status, merge conflicts, an out-of-date branch, and the checks required for this PR. When GitHub reports a block without details, the report points to the PR's merge box. |
 | **Where to follow up on a review** | Direct links to reviews requesting changes and the people, teams, or bots GitHub lists as current review recipients. |
+| **What the branch requires from reviewers** | Visible approval counts, code-owner and latest-push rules, and links to open conversations when branch policy requires them to be resolved. |
 | **Which review rules apply** | Visible review requirements and links to unresolved review threads when branch rules require those threads to be resolved. |
 | **Which checks need attention** | GitHub check runs and commit statuses, including external CI, with their state and links. The report uses the active merge group when available, the test merge commit when it reports statuses, or the PR head. |
 | **Where an Actions job failed** | The run attempt, the first failed step that GitHub reported, and a link to the job. |
@@ -122,6 +123,8 @@ When a confirmed run is waiting or GitHub says it needs action, the report can n
 The extension uses your existing `gh` authentication for read-only requests. The report identifies the commit it checked and marks incomplete check or rule data. Actions settings, fork approvals, job-level expressions, and historical event payloads can also affect a required check. The trigger model reports uncertainty for incomplete diffs, ambiguous renames, and unavailable workflow revisions.
 
 The overview's JSON includes `readiness.state`, `readiness.reason`, and any `readiness.blockers` with their next steps. Review blockers can include `review.changes_requested`, `review.requested_reviewers`, and `review.complete`. GitHub's review decision determines review readiness. The requested reviewers are the recipients GitHub returned. `outcome` summarizes check results, including optional checks. Other fields include `check_commit`, `checks_complete`, `requirements_lookup`, `checks`, optional workflow diagnoses, and warnings. Check entries can include `job.first_failed_step` and `previous_success`. An active queue appears under `merge_queue`. With `--workflow`, the report includes `observed_runs`, `triggers`, and optional job details.
+
+Visible review rules appear under `review_policy`. A conversation-resolution blocker includes `review_threads` when GitHub returns open threads and the branch requires their resolution.
 
 By default, a report exits with `0`. An operational error exits with `1`, invalid usage with `2`, an expired watch timeout with `124`, and an interrupted watch with `130`. With `--exit-code`, a ready or merged PR exits with `0`, a blocked, waiting, or closed PR with `3`, and unknown readiness with `4`.
 

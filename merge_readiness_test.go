@@ -31,6 +31,7 @@ func TestMergeReadinessDistinguishesChecksFromMergePolicy(t *testing.T) {
 		{"unknown", github.CheckSnapshot{MergeState: "unknown"}, "unknown", "merge_state_unknown"},
 		{"queue head fallback", github.CheckSnapshot{MergeState: "behind", Commit: "head", Checks: []github.Check{pending}, Queue: &github.QueueStatus{State: "awaiting_checks"}}, "waiting", "merge_queue_awaiting_checks"},
 		{"queue advancing", github.CheckSnapshot{MergeState: "clean", Commit: mergeGroup, Complete: true, Checks: []github.Check{success}, Queue: &github.QueueStatus{State: "mergeable"}}, "waiting", "merge_queue_mergeable"},
+		{"queue enabled", github.CheckSnapshot{MergeState: "clean", Complete: true, MergeQueueEnabled: true}, "ready", "merge_queue_ready"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {

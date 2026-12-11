@@ -87,6 +87,9 @@ func assessReadiness(pr github.PullRequest, snapshot github.CheckSnapshot, check
 			return set("unknown", "inconsistent_evidence", "Merge readiness is updating",
 				"GitHub returned conflicting merge and check or review states. Try again shortly.")
 		}
+		if snapshot.MergeQueueEnabled {
+			return set("ready", "merge_queue_ready", "Ready to enter the merge queue", "Add the PR to the merge queue.")
+		}
 		return set("ready", "github_mergeable", "Ready to merge", "")
 	}
 	if conflicts {

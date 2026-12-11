@@ -119,11 +119,15 @@ func (report prReport) write(out io.Writer) error {
 		}
 	}
 
-	for _, warning := range report.Warnings {
-		fmt.Fprintf(&text, "\n%s\n", oneLine(warning))
-	}
+	report.writeWarnings(&text)
 	_, err := io.WriteString(out, text.String())
 	return err
+}
+
+func (report prReport) writeWarnings(text *strings.Builder) {
+	for _, warning := range report.Warnings {
+		fmt.Fprintf(text, "\n%s\n", oneLine(warning))
+	}
 }
 
 func (report prReport) writeHeadline(text *strings.Builder) {

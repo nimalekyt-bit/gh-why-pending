@@ -58,16 +58,17 @@ func (check Check) ActionsJob(pr PullRequest) (JobRef, bool) {
 }
 
 type CheckSnapshot struct {
-	Checks         []Check
-	MergeSHA       string
-	MergeState     string
-	ReviewDecision string
-	Draft          bool
-	Merged         bool
-	Commit         string
-	Complete       bool
-	Warnings       []string
-	Queue          *QueueStatus
+	MergeQueueEnabled bool
+	Checks            []Check
+	MergeSHA          string
+	MergeState        string
+	ReviewDecision    string
+	Draft             bool
+	Merged            bool
+	Commit            string
+	Complete          bool
+	Warnings          []string
+	Queue             *QueueStatus
 }
 
 type QueueStatus struct {
@@ -93,13 +94,13 @@ query($owner: String!, $repo: String!, $number: Int!, $merge: Boolean!, $endCurs
 }
 `
 
-const queueMetadata = `isInMergeQueue mergeQueueEntry { state position headCommit { oid } }`
+const queueMetadata = `isInMergeQueue isMergeQueueEnabled mergeQueueEntry { state position headCommit { oid } }`
 
 const queueCheckQuery = `
 query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
-      headRefOid baseRefName baseRefOid state isDraft mergeStateStatus reviewDecision isInMergeQueue
+      headRefOid baseRefName baseRefOid state isDraft mergeStateStatus reviewDecision isInMergeQueue isMergeQueueEnabled
       mergeQueueEntry { state position headCommit { oid ...Evidence } }
     }
   }
@@ -162,6 +163,7 @@ type checkCommit struct {
 }
 
 type checkPull struct {
+	IsMergeQueueEnabled  bool
 	HeadRefOID           string
 	BaseRefName          string
 	BaseRefOID           string
@@ -273,6 +275,7 @@ func (c *Client) Checks(ctx context.Context, pr PullRequest) (CheckSnapshot, err
 		return merge, nil
 	}
 	head.MergeState, head.ReviewDecision, head.Draft = merge.MergeState, merge.ReviewDecision, merge.Draft
+	head.MergeQueueEnabled = merge.MergeQueueEnabled
 	return head, nil
 }
 
@@ -347,6 +350,7 @@ func (snapshot *CheckSnapshot) updateMergeMetadata(current checkPull) {
 	snapshot.ReviewDecision = strings.ToLower(current.ReviewDecision)
 	snapshot.Draft = current.IsDraft
 	snapshot.Merged = current.State == "MERGED"
+	snapshot.MergeQueueEnabled = current.IsMergeQueueEnabled
 }
 
 func (snapshot *CheckSnapshot) appendChecks(commit checkCommit) {

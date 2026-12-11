@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const defaultHost = "github.com"
@@ -23,7 +24,7 @@ var ErrNotFound = errors.New("GitHub resource not found")
 var (
 	hostPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]*$`)
 	repoPattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
-	httpStatus  = regexp.MustCompile(`(?m)\(HTTP ([1-5][0-9]{2})\)[ \t\r]*$`)
+	httpStatus  = regexp.MustCompile(`(?m)(?:^(?:gh: )?HTTP |\(HTTP )([1-5][0-9]{2})(?::|\)[ \t\r]*$)`)
 	pullNumber  = regexp.MustCompile(`^[0-9]+$`)
 )
 
@@ -141,20 +142,21 @@ func (e *commandError) Is(target error) bool {
 	return target == ErrNotFound && e.status == 404
 }
 
-// Retryable reports errors that a later GitHub observation can recover from.
-func Retryable(err error) bool {
+// RetryDelay reports whether a later observation can recover and how long
+// to back off when GitHub has rate-limited the CLI.
+func RetryDelay(err error) (time.Duration, bool) {
 	if errors.Is(err, ErrPullRequestChanged) || errors.Is(err, context.DeadlineExceeded) {
-		return true
+		return 0, true
 	}
 	var command *commandError
 	if !errors.As(err, &command) {
-		return false
-	}
-	if command.status == 429 || command.status >= 500 {
-		return true
+		return 0, false
 	}
 	message := strings.ToLower(command.message)
-	return strings.Contains(message, "rate limit") || command.status == 0 &&
+	if command.status == 429 || strings.Contains(message, "rate limit") {
+		return time.Minute, true
+	}
+	return 0, command.status >= 500 || command.status == 0 &&
 		(strings.Contains(message, "timeout") || strings.Contains(message, "connection reset") || strings.Contains(message, "unexpected eof"))
 }
 

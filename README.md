@@ -89,7 +89,7 @@ gh why-pending 123 --watch --interval 10s
 gh why-pending 123 --json --exit-code
 ```
 
-`--watch` prints the initial state and new updates when the blockers or the queue entry change. It stops when the PR is ready to merge, merged, or closed. The default polling interval is 15 seconds. Combine it with `--json` for one JSON object per line. `--watch` and `--exit-code` apply to the PR overview.
+`--watch` prints the initial state and new updates when the blockers or the queue entry change. It stops when the PR is ready to merge or enter the queue, merged, or closed. The default polling interval is 15 seconds. Combine it with `--json` for one JSON object per line. `--watch` and `--exit-code` apply to the PR overview.
 
 ## How it works
 

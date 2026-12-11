@@ -51,6 +51,10 @@ func TestPRReportFindsMissingRequiredCheckWithoutWorkflow(t *testing.T) {
 	}}
 
 	report := jsonPRReport(t, source, "23")
+	if report.Readiness.Reason != "required_check_missing" || len(report.Readiness.Blockers) != 1 ||
+		!strings.Contains(report.Readiness.Blockers[0].Next, ".github/workflows/ci.yml:4") {
+		t.Fatalf("missing check was not explained in the merge summary: %+v", report.Readiness)
+	}
 	if report.Outcome != "check_missing" || report.RequirementsLookup != "complete" ||
 		report.CheckCommit != "head" || len(report.Checks) != 4 {
 		t.Fatalf("unexpected overview: %+v", report)
@@ -126,7 +130,7 @@ func TestPRReportHandlesCheckEvidenceAndSourceLimits(t *testing.T) {
 		{Name: "status", AppID: 5}, {Name: "other-app", AppID: 5},
 		{Name: "known-app", AppID: 5}, {Name: "missing"}, {Name: "missing"},
 	}
-	checks := reconcileChecks(snapshot, requirements, "")
+	checks := reconcileChecks(snapshot, requirements)
 	if len(checks) != 6 {
 		t.Fatalf("check rows: %+v", checks)
 	}

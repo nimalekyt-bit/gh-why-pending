@@ -1,0 +1,103 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nimalekyt-bit/gh-why-pending/internal/github"
+)
+
+func watchPR(ctx context.Context, source githubSource, opts options, out, stderr io.Writer) (int, error) {
+	var previous *prReport
+	reportedError := false
+	for ctx.Err() == nil {
+		poll, cancel := context.WithTimeout(ctx, reportTimeout)
+		pr, report, err := observePR(poll, source, opts)
+		if err != nil {
+			cancel()
+			if ctx.Err() != nil {
+				break
+			}
+			if !github.Retryable(err) {
+				return 1, err
+			}
+			if !reportedError {
+				fmt.Fprintf(stderr, "gh why-pending: refresh failed. Retrying. %s\n", oneLine(err.Error()))
+				reportedError = true
+			}
+		} else {
+			// Pin the selected PR even if the checked-out branch changes.
+			opts.pr, opts.repo = strconv.Itoa(report.PullRequest), report.Repository
+			reportedError = false
+			if previous == nil || !sameWatchState(*previous, report) {
+				if opts.json || slices.ContainsFunc(report.Readiness.Blockers, func(blocker mergeBlocker) bool {
+					return blocker.Code == "required_check_failed" || blocker.Code == "required_check_missing"
+				}) {
+					report.explain(poll, source, pr, opts)
+				}
+				if ctx.Err() != nil {
+					cancel()
+					break
+				}
+				err = writeWatchUpdate(out, opts, report, previous != nil)
+				if err != nil {
+					cancel()
+					return 1, fmt.Errorf("write report: %w", err)
+				}
+				previous = &report
+			}
+			cancel()
+			switch report.Readiness.State {
+			case "ready", "merged", "closed":
+				if opts.exitCode {
+					return report.Readiness.exitCode(), nil
+				}
+				return 0, nil
+			}
+		}
+		timer := time.NewTimer(opts.interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+	return 130, nil
+}
+
+func writeWatchUpdate(out io.Writer, opts options, report prReport, subsequent bool) error {
+	if opts.json {
+		return writeDiagnosis(out, opts, report)
+	}
+	var text strings.Builder
+	if subsequent {
+		text.WriteByte('\n')
+	}
+	report.writeHeadline(&text)
+	writeQueue(&text, report.Queue)
+	_, err := io.WriteString(out, text.String())
+	return err
+}
+
+func sameWatchState(previous, current prReport) bool {
+	a, b := previous.Readiness, current.Readiness
+	if a.State != b.State || a.Reason != b.Reason || !sameQueueStatus(previous.Queue, current.Queue) {
+		return false
+	}
+	return slices.EqualFunc(a.Blockers, b.Blockers, func(x, y mergeBlocker) bool {
+		return x.Code == y.Code && x.Check == y.Check && x.CheckKind == y.CheckKind &&
+			x.CheckState == y.CheckState && x.AppID == y.AppID
+	})
+}
+
+func sameQueueStatus(a, b *github.QueueStatus) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}

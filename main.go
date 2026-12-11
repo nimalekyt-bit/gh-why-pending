@@ -25,6 +25,7 @@ const (
 	mergeGroup        = "merge_group"
 	checksRequested   = "checks_requested"
 	workflowDirectory = ".github/workflows/"
+	reportTimeout     = 90 * time.Second
 )
 
 var activityName = regexp.MustCompile("^[a-z][a-z_]*$")
@@ -37,15 +38,16 @@ type options struct {
 	activity string
 	check    string
 	json     bool
+	watch    bool
+	interval time.Duration
+	exitCode bool
 	version  bool
 	help     bool
 }
 
 func main() {
-	signalContext, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	ctx, cancel := context.WithTimeout(signalContext, 90*time.Second)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	code := runCLI(ctx, github.NewClient(), os.Args[1:], os.Stdout, os.Stderr)
-	cancel()
 	stop()
 	os.Exit(code)
 }
@@ -64,10 +66,24 @@ func runCLI(ctx context.Context, source githubSource, args []string, stdout, std
 		fmt.Fprintln(stdout, version)
 		return 0
 	}
+	if opts.watch {
+		code, err := watchPR(ctx, source, opts, stdout, stderr)
+		if err != nil {
+			fmt.Fprintf(stderr, "gh why-pending: %v\n", err)
+		}
+		return code
+	}
 
+	ctx, cancel := context.WithTimeout(ctx, reportTimeout)
+	defer cancel()
+	exitCode := 0
 	var result interface{ write(io.Writer) error }
 	if opts.workflow == "" {
-		result, err = diagnosePR(ctx, source, opts)
+		diagnosis, diagnoseErr := diagnosePR(ctx, source, opts)
+		result, err = diagnosis, diagnoseErr
+		if opts.exitCode {
+			exitCode = diagnosis.Readiness.exitCode()
+		}
 	} else {
 		result, err = diagnose(ctx, source, opts)
 	}
@@ -75,19 +91,23 @@ func runCLI(ctx context.Context, source githubSource, args []string, stdout, std
 		fmt.Fprintf(stderr, "gh why-pending: %v\n", err)
 		return 1
 	}
-	if opts.json {
-		encoder := json.NewEncoder(stdout)
-		encoder.SetIndent("", "  ")
-		encoder.SetEscapeHTML(false)
-		err = encoder.Encode(result)
-	} else {
-		err = result.write(stdout)
-	}
-	if err != nil {
+	if err := writeDiagnosis(stdout, opts, result); err != nil {
 		fmt.Fprintf(stderr, "gh why-pending: write report: %v\n", err)
 		return 1
 	}
-	return 0
+	return exitCode
+}
+
+func writeDiagnosis(out io.Writer, opts options, result interface{ write(io.Writer) error }) error {
+	if !opts.json {
+		return result.write(out)
+	}
+	encoder := json.NewEncoder(out)
+	if !opts.watch {
+		encoder.SetIndent("", "  ")
+	}
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(result)
 }
 
 func parseOptions(args []string) (options, *pflag.FlagSet, error) {
@@ -101,6 +121,9 @@ func parseOptions(args []string) (options, *pflag.FlagSet, error) {
 	flags.StringVar(&opts.activity, "activity", "synchronize", "Activity to model (checks_requested by default for merge_group)")
 	flags.StringVar(&opts.check, "check", "", "Focus on a check name, or an exact job name with --workflow")
 	flags.BoolVar(&opts.json, "json", false, "Print a JSON report")
+	flags.BoolVar(&opts.watch, "watch", false, "Report changes to merge readiness until the PR is ready or closed")
+	flags.DurationVar(&opts.interval, "interval", 15*time.Second, "Time between polls with --watch")
+	flags.BoolVar(&opts.exitCode, "exit-code", false, "Exit 3 if the PR is blocked or waiting, and 4 if readiness is unknown")
 	flags.BoolVar(&opts.version, "version", false, "Print the version")
 	flags.BoolVarP(&opts.help, "help", "h", false, "Show help")
 	if err := flags.Parse(args); err != nil {
@@ -134,6 +157,12 @@ func parseOptions(args []string) (options, *pflag.FlagSet, error) {
 	if flags.Changed("check") && strings.TrimSpace(opts.check) == "" {
 		return opts, flags, fmt.Errorf("--check requires a check or job name")
 	}
+	if opts.workflow != "" && (opts.watch || opts.exitCode) {
+		return opts, flags, fmt.Errorf("--watch and --exit-code use the PR overview; omit --workflow")
+	}
+	if flags.Changed("interval") && (!opts.watch || opts.interval <= 0) {
+		return opts, flags, fmt.Errorf("--interval requires --watch and a positive duration")
+	}
 	return opts, flags, nil
 }
 
@@ -148,7 +177,7 @@ func workflowPath(value string) (string, error) {
 }
 
 func printHelp(out io.Writer, flags *pflag.FlagSet) {
-	fmt.Fprintln(out, "Diagnose missing, pending, or failed checks on a GitHub pull request.")
+	fmt.Fprintln(out, "Explain what is blocking a GitHub pull request from merging.")
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Usage: gh why-pending [<number> | <url>] [flags]")
 	fmt.Fprintln(out)
@@ -160,5 +189,6 @@ func printHelp(out io.Writer, flags *pflag.FlagSet) {
 	fmt.Fprintln(out, "  gh why-pending 123")
 	fmt.Fprintln(out, "  gh why-pending 123 --check 'unit tests'")
 	fmt.Fprintln(out, "  gh why-pending 123 --workflow ci.yml")
+	fmt.Fprintln(out, "  gh why-pending 123 --watch --interval 10s")
 	fmt.Fprintln(out, "  gh why-pending https://github.com/OWNER/REPO/pull/123 --json")
 }

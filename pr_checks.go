@@ -12,6 +12,7 @@ import (
 )
 
 type prReport struct {
+	Readiness          mergeReadiness      `json:"readiness"`
 	Repository         string              `json:"repository"`
 	PullRequest        int                 `json:"pull_request"`
 	URL                string              `json:"url"`
@@ -34,16 +35,26 @@ type prReport struct {
 
 type prCheck struct {
 	github.Check
-	Category string         `json:"category"`
-	Detail   string         `json:"detail,omitempty"`
-	Job      *jobNote       `json:"job,omitempty"`
-	Previous *previousCheck `json:"previous_success,omitempty"`
+	reportedRequired bool
+	Category         string         `json:"category"`
+	Detail           string         `json:"detail,omitempty"`
+	Job              *jobNote       `json:"job,omitempty"`
+	Previous         *previousCheck `json:"previous_success,omitempty"`
 }
 
 func diagnosePR(ctx context.Context, source githubSource, opts options) (prReport, error) {
-	pr, snapshot, err := readPRChecks(ctx, source, opts)
+	pr, report, err := observePR(ctx, source, opts)
 	if err != nil {
 		return prReport{}, err
+	}
+	report.explain(ctx, source, pr, opts)
+	return report, nil
+}
+
+func observePR(ctx context.Context, source githubSource, opts options) (github.PullRequest, prReport, error) {
+	pr, snapshot, err := readPRChecks(ctx, source, opts)
+	if err != nil {
+		return github.PullRequest{}, prReport{}, err
 	}
 	report := prReport{
 		Repository: pr.Repository.String(), PullRequest: pr.Number, URL: pr.URL,
@@ -63,27 +74,37 @@ func diagnosePR(ctx context.Context, source githubSource, opts options) (prRepor
 		}
 		report.Warnings = append(report.Warnings, configured.Warnings...)
 	}
-	report.Checks = reconcileChecks(snapshot, requirements, opts.check)
+	checks := reconcileChecks(snapshot, requirements)
+	report.Readiness = assessReadiness(pr, snapshot, checks)
+	report.Checks = filterChecks(checks, opts.check, snapshot.Complete)
 	report.Outcome = checksOutcome(report)
+	return pr, report, nil
+}
+
+func (report *prReport) explain(ctx context.Context, source githubSource, pr github.PullRequest, opts options) {
 	report.addJobDetails(ctx, source, pr)
+	report.explainWorkflows(ctx, source, pr, opts)
+	report.addBlockerHints()
+}
+
+func (report *prReport) explainWorkflows(ctx context.Context, source githubSource, pr github.PullRequest, opts options) {
 	if pr.State == "open" {
 		// The check lookup has verified this test merge against the same PR.
-		pr.MergeSHA = snapshot.MergeSHA
+		pr.MergeSHA = report.MergeSHA
 		model := triggerModel{source: source, pr: pr, opts: opts}
 		switch {
-		case snapshot.Commit == mergeGroup && snapshot.Queue != nil:
-			model.groupSHA = snapshot.Queue.HeadSHA
+		case report.CheckCommit == mergeGroup && report.Queue != nil:
+			model.groupSHA = report.Queue.HeadSHA
 			model.opts.event, model.opts.activity = mergeGroup, checksRequested
 			report.Activity = model.opts.activity
-		case snapshot.Queue != nil:
-			return report, nil
+		case report.Queue != nil:
+			return
 		case opts.event == mergeGroup:
 			report.Warnings = append(report.Warnings, "GitHub did not supply an active merge group commit for this PR.")
-			return report, nil
+			return
 		}
 		report.addWorkflowDiagnostics(ctx, &model)
 	}
-	return report, nil
 }
 
 func readPRChecks(ctx context.Context, source githubSource, opts options) (github.PullRequest, github.CheckSnapshot, error) {
@@ -100,12 +121,12 @@ func readPRChecks(ctx context.Context, source githubSource, opts options) (githu
 	}
 }
 
-func reconcileChecks(snapshot github.CheckSnapshot, requirements []github.RequiredCheck, checkFilter string) []prCheck {
+func reconcileChecks(snapshot github.CheckSnapshot, requirements []github.RequiredCheck) []prCheck {
 	checks := make([]prCheck, 0, len(snapshot.Checks))
 	byName := make(map[string][]int)
 	for _, check := range snapshot.Checks {
 		byName[check.Name] = append(byName[check.Name], len(checks))
-		checks = append(checks, prCheck{Check: check, Category: checkCategory(check.State)})
+		checks = append(checks, prCheck{Check: check, Category: checkCategory(check.State), reportedRequired: check.Required})
 	}
 	seen := make(map[github.RequiredCheck]bool)
 	for _, required := range requirements {
@@ -136,14 +157,6 @@ func reconcileChecks(snapshot github.CheckSnapshot, requirements []github.Requir
 		}
 		checks = append(checks, missing)
 	}
-	if checkFilter != "" {
-		checks = slices.DeleteFunc(checks, func(check prCheck) bool {
-			return !matchesCheckName(check.Check, checkFilter)
-		})
-		if len(checks) == 0 {
-			checks = append(checks, unreportedCheck(checkFilter, snapshot.Complete))
-		}
-	}
 	slices.SortStableFunc(checks, func(a, b prCheck) int {
 		if a.Required != b.Required {
 			if a.Required {
@@ -159,6 +172,19 @@ func reconcileChecks(snapshot github.CheckSnapshot, requirements []github.Requir
 		}
 		return cmp.Compare(a.AppID, b.AppID)
 	})
+	return checks
+}
+
+func filterChecks(checks []prCheck, name string, complete bool) []prCheck {
+	if name == "" {
+		return checks
+	}
+	checks = slices.DeleteFunc(checks, func(check prCheck) bool {
+		return !matchesCheckName(check.Check, name)
+	})
+	if len(checks) == 0 {
+		checks = append(checks, unreportedCheck(name, complete))
+	}
 	return checks
 }
 

@@ -141,6 +141,23 @@ func (e *commandError) Is(target error) bool {
 	return target == ErrNotFound && e.status == 404
 }
 
+// Retryable reports errors that a later GitHub observation can recover from.
+func Retryable(err error) bool {
+	if errors.Is(err, ErrPullRequestChanged) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var command *commandError
+	if !errors.As(err, &command) {
+		return false
+	}
+	if command.status == 429 || command.status >= 500 {
+		return true
+	}
+	message := strings.ToLower(command.message)
+	return strings.Contains(message, "rate limit") || command.status == 0 &&
+		(strings.Contains(message, "timeout") || strings.Contains(message, "connection reset") || strings.Contains(message, "unexpected eof"))
+}
+
 func (c *Client) execute(ctx context.Context, args ...string) ([]byte, error) {
 	stdout, stderr, err := c.run(ctx, args...)
 	if err == nil {

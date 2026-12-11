@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  Diagnose missing, pending, and failed checks on a GitHub pull request.
+  See what blocks a pull request from merging, from required checks to reviews and the merge queue.
 </p>
 
 <p align="center">
@@ -36,35 +36,29 @@ gh why-pending 123
 
 ## Demo
 
-![A terminal report for cli/cli PR 15293 points to the paths filter at lint.yml line 16. The changed file did not match the filter, and GitHub returned no matching PR-event run.](./assets/readme-demo.png)
-
-On this public PR, looking up the `lint` check finds `lint.yml` and the path filter that would skip the PR. The screenshot shows the single-workflow report for the same filter. [Public PR used in the demo](https://github.com/cli/cli/pull/15293)
-
-<details>
-<summary>Copy the command and view the text output</summary>
+The overview starts with the current merge blocker. On this PR, GitHub reports requested changes and all three required checks passed. [Public PR used in the demo](https://github.com/cli/cli/pull/15293)
 
 ```sh
-gh why-pending 15293 -R cli/cli --check lint --event pull_request
+gh why-pending 15293 -R cli/cli
 ```
 
 ```text
-cli/cli#15293  PR checks
-Base trunk | head b0c7667e97d8 | open | merge state blocked
-1 missing
-  not reported  lint
-
-Workflows to inspect for synchronize
-  .github/workflows/lint.yml [matching job names lint]
-    pull_request — skipped
-      .github/workflows/lint.yml:16  None of the changed files match on.pull_request.paths ("**.go", "go.mod", "go.sum", ".github/golangci-lint-version", 4 more). The PR changes ".github/workflows/record-bug-fixer-outcomes.yml".
-      Next: For a required check, let its workflow start for every PR that needs the check. Put optional work behind job-level conditions.
+cli/cli#15293  Changes requested in review
+    Address the review feedback and request another review.
+  All 3 required checks passed.
 ```
 
-</details>
+![A terminal report for cli/cli PR 15293 points to the paths filter at lint.yml line 16. The changed file did not match the filter, and GitHub returned no matching PR-event run.](./assets/readme-demo.png)
+
+Inspect the path filter shown in the screenshot with the focused workflow report.
+
+```sh
+gh why-pending 15293 -R cli/cli --workflow lint.yml --event pull_request
+```
 
 ## Usage
 
-A PR number resolves against the current repository. Omit it to use the PR for the current branch, or pass a URL to run from any directory. The default report shows problem checks, their links, and totals including passing checks. Use `--workflow` when you want the trigger and run history for a specific file.
+A PR number resolves against the current repository. Omit it to use the PR for the current branch, or pass a URL to run from any directory. The overview starts with merge readiness and the next action, followed by check details. Use `--workflow` for the trigger and run history of one file.
 
 ```sh
 # Diagnose a PR from outside its checkout
@@ -87,12 +81,21 @@ gh why-pending -w ci.yml --check "unit tests"
 
 # Export every check, including passing checks
 gh why-pending --json > why-pending.json
+
+# Watch for readiness changes
+gh why-pending 123 --watch --interval 10s
+
+# Use the PR's merge readiness as the shell exit status
+gh why-pending 123 --json --exit-code
 ```
+
+`--watch` prints the initial state and new updates when the blockers or the queue entry change. It stops when the PR is ready to merge, merged, or closed. The default polling interval is 15 seconds. Combine it with `--json` for one JSON object per line. `--watch` and `--exit-code` apply to the PR overview.
 
 ## How it works
 
 | What you're looking for | What the report shows |
 | --- | --- |
+| **What blocks the merge** | GitHub's merge state, draft and review status, merge conflicts, an out-of-date branch, and the checks required for this PR. When GitHub reports a block without details, the report points to the PR's merge box. |
 | **Which checks need attention** | GitHub check runs and commit statuses, including external CI, with their state and links. The report uses the active merge group when available, the test merge commit when it reports statuses, or the PR head. |
 | **Where an Actions job failed** | The run attempt, the first failed step that GitHub reported, and a link to the job. |
 | **Which required checks are missing** | The extension checks the reported names and app sources against classic branch protection and active rulesets. It marks incomplete check data and uncertain app matches. |
@@ -110,9 +113,9 @@ For missing checks, history searches up to five earlier commits in the PR and fi
 
 The extension uses your existing `gh` authentication for read-only requests. The report identifies the commit it checked and marks incomplete check or rule data. Actions settings, fork approvals, job-level expressions, and historical event payloads can also affect a required check. The trigger model reports uncertainty for incomplete diffs, ambiguous renames, and unavailable workflow revisions.
 
-Without `--workflow`, `--json` includes `outcome`, `check_commit`, `checks_complete`, `requirements_lookup`, `checks`, optional workflow diagnoses, and warnings. Check entries can include `job.first_failed_step` and `previous_success`. An active queue appears under `merge_queue`. With `--workflow`, the report includes `observed_runs`, `triggers`, and optional job details.
+The overview's JSON includes `readiness.state`, `readiness.reason`, and any `readiness.blockers` with their next steps. `outcome` summarizes check results, including optional checks. Other fields include `check_commit`, `checks_complete`, `requirements_lookup`, `checks`, optional workflow diagnoses, and warnings. Check entries can include `job.first_failed_step` and `previous_success`. An active queue appears under `merge_queue`. With `--workflow`, the report includes `observed_runs`, `triggers`, and optional job details.
 
-Exit code `0` means the command produced a report, including an inconclusive report. Exit code `1` means it could not produce a report. Exit code `2` indicates invalid usage.
+By default, a report exits with `0`. An operational error exits with `1`, invalid usage with `2`, and an interrupted watch with `130`. With `--exit-code`, a ready or merged PR exits with `0`, a blocked, waiting, or closed PR with `3`, and unknown readiness with `4`.
 
 </details>
 

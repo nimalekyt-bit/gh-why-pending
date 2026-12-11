@@ -58,13 +58,16 @@ func (check Check) ActionsJob(pr PullRequest) (JobRef, bool) {
 }
 
 type CheckSnapshot struct {
-	Checks     []Check
-	MergeSHA   string
-	MergeState string
-	Commit     string
-	Complete   bool
-	Warnings   []string
-	Queue      *QueueStatus
+	Checks         []Check
+	MergeSHA       string
+	MergeState     string
+	ReviewDecision string
+	Draft          bool
+	Merged         bool
+	Commit         string
+	Complete       bool
+	Warnings       []string
+	Queue          *QueueStatus
 }
 
 type QueueStatus struct {
@@ -79,7 +82,7 @@ const checkQueryTemplate = `
 query($owner: String!, $repo: String!, $number: Int!, $merge: Boolean!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
-      headRefOid baseRefName baseRefOid state mergeStateStatus
+      headRefOid baseRefName baseRefOid state isDraft mergeStateStatus reviewDecision
       %s
       potentialMergeCommit { oid ...Evidence @include(if: $merge) }
       commits(last: 1) @skip(if: $merge) {
@@ -96,7 +99,7 @@ const queueCheckQuery = `
 query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
-      headRefOid baseRefName baseRefOid state mergeStateStatus isInMergeQueue
+      headRefOid baseRefName baseRefOid state isDraft mergeStateStatus reviewDecision isInMergeQueue
       mergeQueueEntry { state position headCommit { oid ...Evidence } }
     }
   }
@@ -163,7 +166,9 @@ type checkPull struct {
 	BaseRefName          string
 	BaseRefOID           string
 	State                string
+	IsDraft              bool
 	MergeStateStatus     string
+	ReviewDecision       string
 	PotentialMergeCommit checkCommit
 	Commits              struct {
 		Nodes []struct{ Commit checkCommit }
@@ -265,9 +270,9 @@ func (c *Client) Checks(ctx context.Context, pr PullRequest) (CheckSnapshot, err
 	// GitHub uses the test merge commit's checks when it has any status.
 	// An unreadable entry still indicates that the merge reported a status.
 	if len(merge.Checks) > 0 || !merge.Complete {
-		merge.MergeState = head.MergeState
 		return merge, nil
 	}
+	head.MergeState, head.ReviewDecision, head.Draft = merge.MergeState, merge.ReviewDecision, merge.Draft
 	return head, nil
 }
 
@@ -284,8 +289,8 @@ func (c *Client) readChecks(ctx context.Context, pr PullRequest, mergeSHA string
 	}
 	first := pages[0].Data.Repository.PullRequest
 	snapshot := CheckSnapshot{
-		MergeState: strings.ToLower(first.MergeStateStatus), MergeSHA: first.PotentialMergeCommit.OID,
-		Commit: "head", Complete: true, Queue: first.queue(),
+		MergeSHA: first.PotentialMergeCommit.OID,
+		Commit:   "head", Complete: true, Queue: first.queue(),
 	}
 	if mergeSHA != "" {
 		snapshot.Commit = "merge"
@@ -298,6 +303,7 @@ func (c *Client) readChecks(ctx context.Context, pr PullRequest, mergeSHA string
 			return CheckSnapshot{}, ErrPullRequestChanged
 		}
 		snapshot.Queue = queue
+		snapshot.updateMergeMetadata(current)
 		commit := current.PotentialMergeCommit
 		if mergeSHA == "" {
 			if len(current.Commits.Nodes) != 1 || current.Commits.Nodes[0].Commit.OID != pr.HeadSHA {
@@ -330,10 +336,17 @@ func (c *Client) readQueueChecks(ctx context.Context, pr PullRequest, expected *
 			return CheckSnapshot{}, ErrPullRequestChanged
 		}
 		snapshot.Queue = queue
-		snapshot.MergeState = strings.ToLower(current.MergeStateStatus)
+		snapshot.updateMergeMetadata(current)
 		snapshot.appendChecks(current.MergeQueueEntry.HeadCommit)
 	}
 	return snapshot, nil
+}
+
+func (snapshot *CheckSnapshot) updateMergeMetadata(current checkPull) {
+	snapshot.MergeState = strings.ToLower(current.MergeStateStatus)
+	snapshot.ReviewDecision = strings.ToLower(current.ReviewDecision)
+	snapshot.Draft = current.IsDraft
+	snapshot.Merged = current.State == "MERGED"
 }
 
 func (snapshot *CheckSnapshot) appendChecks(commit checkCommit) {

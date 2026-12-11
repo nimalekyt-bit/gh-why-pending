@@ -1,0 +1,154 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/nimalekyt-bit/gh-why-pending/internal/github"
+	"github.com/spf13/pflag"
+)
+
+var version = "dev"
+
+const (
+	pullRequest       = "pull_request"
+	pullRequestTarget = "pull_request_target"
+	workflowDirectory = ".github/workflows/"
+)
+
+var activityName = regexp.MustCompile("^[a-z][a-z_]*$")
+
+type options struct {
+	pr       string
+	repo     string
+	workflow string
+	event    string
+	activity string
+	check    string
+	json     bool
+	version  bool
+	help     bool
+}
+
+func main() {
+	signalContext, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, cancel := context.WithTimeout(signalContext, 90*time.Second)
+	code := runCLI(ctx, github.NewClient(), os.Args[1:], os.Stdout, os.Stderr)
+	cancel()
+	stop()
+	os.Exit(code)
+}
+
+func runCLI(ctx context.Context, source githubSource, args []string, stdout, stderr io.Writer) int {
+	opts, flags, err := parseOptions(args)
+	if err != nil {
+		fmt.Fprintf(stderr, "gh why-pending: %v\nSee 'gh why-pending --help'.\n", err)
+		return 2
+	}
+	if opts.help {
+		printHelp(stdout, flags)
+		return 0
+	}
+	if opts.version {
+		fmt.Fprintln(stdout, version)
+		return 0
+	}
+
+	report, err := diagnose(ctx, source, opts)
+	if err != nil {
+		fmt.Fprintf(stderr, "gh why-pending: %v\n", err)
+		return 1
+	}
+	if opts.json {
+		encoder := json.NewEncoder(stdout)
+		encoder.SetIndent("", "  ")
+		encoder.SetEscapeHTML(false)
+		err = encoder.Encode(report)
+	} else {
+		err = writeReport(stdout, report)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "gh why-pending: write report: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func parseOptions(args []string) (options, *pflag.FlagSet, error) {
+	var opts options
+	flags := pflag.NewFlagSet("gh why-pending", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.SortFlags = false
+	flags.StringVarP(&opts.workflow, "workflow", "w", "", "Workflow filename or .github/workflows/ path (required)")
+	flags.StringVarP(&opts.repo, "repo", "R", "", "GitHub repository in [HOST/]OWNER/REPO format")
+	flags.StringVar(&opts.event, "event", "auto", "Event to model: auto, pull_request, or pull_request_target")
+	flags.StringVar(&opts.activity, "activity", "synchronize", "Pull request activity to model")
+	flags.StringVar(&opts.check, "check", "", "Look for this exact job name in the latest confirmed PR run")
+	flags.BoolVar(&opts.json, "json", false, "Print a JSON report")
+	flags.BoolVar(&opts.version, "version", false, "Print the version")
+	flags.BoolVarP(&opts.help, "help", "h", false, "Show help")
+	if err := flags.Parse(args); err != nil {
+		return opts, flags, err
+	}
+	if opts.help || opts.version {
+		return opts, flags, nil
+	}
+	if flags.NArg() > 1 {
+		return opts, flags, fmt.Errorf("expected at most one pull request number or URL")
+	}
+	if flags.NArg() == 1 {
+		opts.pr = flags.Arg(0)
+	}
+	if opts.workflow == "" {
+		return opts, flags, fmt.Errorf("--workflow is required. Find filenames with 'gh workflow list --json name,path'")
+	}
+	var err error
+	opts.workflow, err = workflowPath(opts.workflow)
+	if err != nil {
+		return opts, flags, err
+	}
+	if opts.event != "auto" && opts.event != pullRequest && opts.event != pullRequestTarget {
+		return opts, flags, fmt.Errorf("--event must be auto, pull_request, or pull_request_target")
+	}
+	if !activityName.MatchString(opts.activity) {
+		return opts, flags, fmt.Errorf("--activity must be a GitHub pull request activity such as opened or synchronize")
+	}
+	if flags.Changed("check") && strings.TrimSpace(opts.check) == "" {
+		return opts, flags, fmt.Errorf("--check requires an exact job name")
+	}
+	return opts, flags, nil
+}
+
+func workflowPath(value string) (string, error) {
+	filename := strings.TrimPrefix(value, workflowDirectory)
+	ext := path.Ext(filename)
+	if (ext != ".yml" && ext != ".yaml") || len(filename) == len(ext) ||
+		strings.ContainsAny(filename, "/\\") || strings.IndexFunc(filename, unicode.IsControl) >= 0 {
+		return "", fmt.Errorf("--workflow must name a .yml or .yaml file in %s", workflowDirectory)
+	}
+	return workflowDirectory + filename, nil
+}
+
+func printHelp(out io.Writer, flags *pflag.FlagSet) {
+	fmt.Fprintln(out, "Explain why a GitHub Actions workflow is missing from a pull request.")
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "Usage: gh why-pending [<number> | <url>] --workflow <file> [flags]")
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "With no pull request argument, use the pull request for the current branch.")
+	fmt.Fprintln(out, "The report shows observed runs and evaluates the current workflow for the modeled activity.")
+	fmt.Fprintln(out)
+	fmt.Fprint(out, flags.FlagUsages())
+	fmt.Fprintln(out, "\nExamples:")
+	fmt.Fprintln(out, "  gh why-pending 123 --workflow ci.yml")
+	fmt.Fprintln(out, "  gh why-pending https://github.com/OWNER/REPO/pull/123 -w ci.yml --activity opened")
+	fmt.Fprintln(out, "  gh why-pending -w ci.yml --check 'unit tests' --json")
+}

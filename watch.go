@@ -45,7 +45,8 @@ func watchPR(ctx context.Context, source githubSource, opts options, out, stderr
 			}
 			if previous == nil || !sameWatchState(*previous, report) {
 				if opts.json || slices.ContainsFunc(report.Readiness.Blockers, func(blocker mergeBlocker) bool {
-					return blocker.Code == "required_check_failed" || blocker.Code == "required_check_missing"
+					return blocker.Code == "required_check_failed" || blocker.Code == "required_check_missing" ||
+						blocker.Code == "required_check_pending" && blocker.CheckState == "waiting"
 				}) {
 					report.explain(poll, source, pr, opts)
 				} else if report.retryAfter == 0 {

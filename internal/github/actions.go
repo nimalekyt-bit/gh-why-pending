@@ -123,6 +123,45 @@ func (c *Client) Run(ctx context.Context, repo Repository, runID int64) (Run, er
 	return item.run(), nil
 }
 
+type PendingDeployment struct {
+	Environment        string     `json:"environment"`
+	HasReviewers       bool       `json:"has_reviewers,omitempty"`
+	CanApprove         *bool      `json:"current_user_can_approve,omitempty"`
+	WaitTimerMinutes   int        `json:"wait_timer_minutes,omitempty"`
+	WaitTimerStartedAt *time.Time `json:"wait_timer_started_at,omitempty"`
+}
+
+// PendingDeployments reads the environments currently awaiting protection rules.
+func (c *Client) PendingDeployments(ctx context.Context, repo Repository, runID int64) ([]PendingDeployment, error) {
+	if runID <= 0 {
+		return nil, fmt.Errorf("a valid GitHub Actions run ID is required to read pending deployments")
+	}
+	var pending []struct {
+		Environment struct {
+			Name string
+		}
+		CanApprove         *bool `json:"current_user_can_approve"`
+		Reviewers          []struct{ Type string }
+		WaitTimer          int        `json:"wait_timer"`
+		WaitTimerStartedAt *time.Time `json:"wait_timer_started_at"`
+	}
+	endpoint := repo.endpoint("actions/runs/" + strconv.FormatInt(runID, 10) + "/pending_deployments")
+	if err := c.getJSON(ctx, repo, endpoint, &pending); err != nil {
+		return nil, err
+	}
+	var result []PendingDeployment
+	for _, item := range pending {
+		if item.Environment.Name == "" {
+			continue
+		}
+		result = append(result, PendingDeployment{
+			Environment: item.Environment.Name, HasReviewers: len(item.Reviewers) > 0,
+			CanApprove: item.CanApprove, WaitTimerMinutes: item.WaitTimer, WaitTimerStartedAt: item.WaitTimerStartedAt,
+		})
+	}
+	return result, nil
+}
+
 func (item runResponse) run() Run {
 	run := Run{
 		ID: item.ID, Path: item.Path, URL: item.URL, Event: item.Event,

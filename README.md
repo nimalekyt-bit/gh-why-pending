@@ -116,6 +116,8 @@ For missing checks, history searches up to five earlier commits in the PR and fi
 
 A focused `--workflow` report reads the current Actions registration for that workflow. The PR overview does the same when a missing check maps to a candidate from current YAML or a previous successful run. JSON includes `workflow_state` when GitHub returns metadata for the path. This state describes the current repository setting. Trigger modeling uses the selected commit, and observed runs link to their GitHub execution records.
 
+When a confirmed run is waiting or GitHub says it needs action, the report can name environments with pending deployment protection. It shows any wait timer GitHub provides and whether the current account can approve. An empty or inaccessible response leaves the waiting status in place. JSON adds `pending_deployments` to an observed run or `deployment_run` to an affected check or blocker.
+
 <details>
 <summary>Scope, JSON fields, and exit codes</summary>
 

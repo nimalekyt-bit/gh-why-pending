@@ -43,6 +43,7 @@ type prCheck struct {
 	Detail           string         `json:"detail,omitempty"`
 	Job              *jobNote       `json:"job,omitempty"`
 	Previous         *previousCheck `json:"previous_success,omitempty"`
+	DeploymentRun    *deploymentRun `json:"deployment_run,omitempty"`
 }
 
 func diagnosePR(ctx context.Context, source githubSource, opts options) (prReport, error) {
@@ -100,6 +101,7 @@ func (report *prReport) explain(ctx context.Context, source githubSource, pr git
 	report.explainReviews(ctx, source, pr)
 	report.addJobDetails(ctx, source, pr)
 	report.explainWorkflows(ctx, source, pr, opts)
+	report.explainDeployments(ctx, source, pr)
 	report.addBlockerHints()
 }
 

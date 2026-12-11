@@ -13,36 +13,39 @@ import (
 )
 
 type testSource struct {
-	reviewThreads     []github.ReviewThread
-	reviewThreadReads int
-	groupRuns         []github.Run
-	groupSHA          string
-	pr                github.PullRequest
-	nextPR            *github.PullRequest
-	prErr             error
-	prReads           int
-	workflows         map[string]string
-	catalog           map[string][]github.WorkflowFile
-	catalogReads      int
-	snapshot          github.CheckSnapshot
-	checkErrors       []error
-	required          github.Requirements
-	reviews           *github.ReviewDetails
-	reviewErr         error
-	reviewReads       int
-	files             github.FileList
-	fileReads         int
-	runs              []github.Run
-	runRecords        map[int64]github.Run
-	runsErr           error
-	targetRuns        []github.Run
-	targetErr         error
-	jobs              []github.Job
-	jobRecords        map[github.JobRef]github.Job
-	checkHistory      []github.HistoricalCheck
-	jobRun            int64
-	message           string
-	commitReads       int
+	reviewThreads        []github.ReviewThread
+	reviewThreadReads    int
+	groupRuns            []github.Run
+	groupSHA             string
+	pr                   github.PullRequest
+	nextPR               *github.PullRequest
+	prErr                error
+	prReads              int
+	workflows            map[string]string
+	catalog              map[string][]github.WorkflowFile
+	catalogReads         int
+	snapshot             github.CheckSnapshot
+	checkErrors          []error
+	required             github.Requirements
+	reviews              *github.ReviewDetails
+	reviewErr            error
+	reviewReads          int
+	files                github.FileList
+	fileReads            int
+	runs                 []github.Run
+	runRecords           map[int64]github.Run
+	runsErr              error
+	pendingDeployments   map[int64][]github.PendingDeployment
+	pendingDeploymentErr error
+	deploymentReads      []int64
+	targetRuns           []github.Run
+	targetErr            error
+	jobs                 []github.Job
+	jobRecords           map[github.JobRef]github.Job
+	checkHistory         []github.HistoricalCheck
+	jobRun               int64
+	message              string
+	commitReads          int
 
 	workflowStates     map[string]string
 	workflowStateErr   error
@@ -108,6 +111,11 @@ func (s *testSource) Run(_ context.Context, _ github.Repository, id int64) (gith
 		return github.Run{}, errors.New("run unavailable")
 	}
 	return run, nil
+}
+
+func (s *testSource) PendingDeployments(_ context.Context, _ github.Repository, id int64) ([]github.PendingDeployment, error) {
+	s.deploymentReads = append(s.deploymentReads, id)
+	return s.pendingDeployments[id], s.pendingDeploymentErr
 }
 
 func (s *testSource) TargetRuns(context.Context, github.PullRequest) ([]github.Run, error) {

@@ -18,6 +18,7 @@ type githubSource interface {
 	Files(context.Context, github.PullRequest) (github.FileList, error)
 	Runs(context.Context, github.PullRequest) ([]github.Run, error)
 	Run(context.Context, github.Repository, int64) (github.Run, error)
+	PendingDeployments(context.Context, github.Repository, int64) ([]github.PendingDeployment, error)
 	TargetRuns(context.Context, github.PullRequest) ([]github.Run, error)
 	GroupRuns(context.Context, github.Repository, string) ([]github.Run, error)
 	DefaultBranch(context.Context, github.Repository) (string, error)
@@ -52,12 +53,13 @@ type report struct {
 }
 
 type observedRun struct {
-	ID          int64  `json:"id"`
-	Event       string `json:"event"`
-	Status      string `json:"status"`
-	Conclusion  string `json:"conclusion,omitempty"`
-	URL         string `json:"url,omitempty"`
-	Association string `json:"association"`
+	ID                 int64                      `json:"id"`
+	Event              string                     `json:"event"`
+	Status             string                     `json:"status"`
+	Conclusion         string                     `json:"conclusion,omitempty"`
+	URL                string                     `json:"url,omitempty"`
+	Association        string                     `json:"association"`
+	PendingDeployments []github.PendingDeployment `json:"pending_deployments,omitempty"`
 }
 
 type trigger struct {
@@ -122,6 +124,9 @@ func diagnose(ctx context.Context, source githubSource, opts options) (report, e
 	if err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("Could not verify the current Actions state for %s: %v", opts.workflow, err))
 	}
+	deployments := deploymentLookups{source: source}
+	deployments.enrichRuns(ctx, pr.Repository, result.ObservedRuns)
+	result.Warnings = append(result.Warnings, deployments.warnings...)
 	if opts.check != "" {
 		result.Check = checkJobs(ctx, source, pr.Repository, result.ObservedRuns, opts.check)
 	}

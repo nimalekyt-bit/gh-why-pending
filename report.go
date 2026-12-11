@@ -38,6 +38,7 @@ func (report report) write(out io.Writer) error {
 			if run.URL != "" {
 				fmt.Fprintf(&text, "    %s\n", oneLine(run.URL))
 			}
+			writePendingDeployments(&text, run.PendingDeployments, "    ")
 		}
 		if len(report.ObservedRuns) > displayedRuns {
 			fmt.Fprintf(&text, "  %d more in --json.\n", len(report.ObservedRuns)-displayedRuns)

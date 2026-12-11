@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -12,7 +13,15 @@ import (
 	"github.com/nimalekyt-bit/gh-why-pending/internal/github"
 )
 
+var errWatchTimeout = errors.New("watch deadline expired")
+
 func watchPR(ctx context.Context, source githubSource, opts options, out, stderr io.Writer) (int, error) {
+	if opts.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, opts.timeout, errWatchTimeout)
+		defer cancel()
+	}
+	observer := watchObserver{githubSource: source}
 	var previous *prReport
 	reportedError := false
 	var rateDelay time.Duration
@@ -20,7 +29,7 @@ func watchPR(ctx context.Context, source githubSource, opts options, out, stderr
 		delay := opts.interval
 		var retryAfter time.Duration
 		poll, cancel := context.WithTimeout(ctx, reportTimeout)
-		pr, report, err := observePR(poll, source, opts)
+		pr, report, err := observer.observe(poll, opts)
 		if err != nil {
 			cancel()
 			if ctx.Err() != nil {
@@ -82,6 +91,9 @@ func watchPR(ctx context.Context, source githubSource, opts options, out, stderr
 			timer.Stop()
 		case <-timer.C:
 		}
+	}
+	if errors.Is(context.Cause(ctx), errWatchTimeout) {
+		return 124, fmt.Errorf("watch timed out after %s", opts.timeout)
 	}
 	return 130, nil
 }

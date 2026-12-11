@@ -40,6 +40,7 @@ type options struct {
 	json     bool
 	watch    bool
 	interval time.Duration
+	timeout  time.Duration
 	exitCode bool
 	version  bool
 	help     bool
@@ -123,6 +124,7 @@ func parseOptions(args []string) (options, *pflag.FlagSet, error) {
 	flags.BoolVar(&opts.json, "json", false, "Print a JSON report")
 	flags.BoolVar(&opts.watch, "watch", false, "Report changes to merge readiness until the PR is ready or closed")
 	flags.DurationVar(&opts.interval, "interval", 15*time.Second, "Time between polls with --watch")
+	flags.DurationVar(&opts.timeout, "timeout", 0, "Maximum total time to wait with --watch")
 	flags.BoolVar(&opts.exitCode, "exit-code", false, "Exit 3 if the PR is blocked or waiting, and 4 if readiness is unknown")
 	flags.BoolVar(&opts.version, "version", false, "Print the version")
 	flags.BoolVarP(&opts.help, "help", "h", false, "Show help")
@@ -163,6 +165,9 @@ func parseOptions(args []string) (options, *pflag.FlagSet, error) {
 	if flags.Changed("interval") && (!opts.watch || opts.interval <= 0) {
 		return opts, flags, fmt.Errorf("--interval requires --watch and a positive duration")
 	}
+	if flags.Changed("timeout") && (!opts.watch || opts.timeout <= 0) {
+		return opts, flags, fmt.Errorf("--timeout requires --watch and a positive duration")
+	}
 	return opts, flags, nil
 }
 
@@ -190,6 +195,6 @@ func printHelp(out io.Writer, flags *pflag.FlagSet) {
 	fmt.Fprintln(out, "  gh why-pending feature/name -R OWNER/REPO")
 	fmt.Fprintln(out, "  gh why-pending 123 --check 'unit tests'")
 	fmt.Fprintln(out, "  gh why-pending 123 --workflow ci.yml")
-	fmt.Fprintln(out, "  gh why-pending 123 --watch --interval 10s")
+	fmt.Fprintln(out, "  gh why-pending 123 --watch --interval 10s --timeout 10m")
 	fmt.Fprintln(out, "  gh why-pending https://github.com/OWNER/REPO/pull/123 --json")
 }

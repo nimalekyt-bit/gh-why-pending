@@ -90,7 +90,7 @@ gh why-pending 123 --watch --interval 10s --timeout 10m
 gh why-pending 123 --json --exit-code
 ```
 
-`--watch` prints the initial state and new updates when the blockers or the queue entry change. It stops when the PR is ready to merge or enter the queue, merged, or closed. The default polling interval is 15 seconds. Use `--timeout` to bound the wait and `--json` for one JSON object per line. `--watch` and `--exit-code` apply to the PR overview.
+`--watch` prints the initial state and new updates when the blockers, PR revision, blocking job run, or queue entry change. It stops when the PR is ready to merge or enter the queue, merged, or closed. The default polling interval is 15 seconds. Use `--timeout 10m` to cap total watch time, including API retries. Watching reuses complete branch rules for up to 45 seconds and checks them again before reporting a ready PR. Combine it with `--json` for one JSON object per line. `--watch` and `--exit-code` apply to the PR overview.
 
 ## How it works
 
@@ -123,7 +123,7 @@ The extension uses your existing `gh` authentication for read-only requests. The
 
 The overview's JSON includes `readiness.state`, `readiness.reason`, and any `readiness.blockers` with their next steps. Review blockers can include `review.changes_requested`, `review.requested_reviewers`, and `review.complete`. GitHub's review decision determines review readiness. The requested reviewers are the recipients GitHub returned. `outcome` summarizes check results, including optional checks. Other fields include `check_commit`, `checks_complete`, `requirements_lookup`, `checks`, optional workflow diagnoses, and warnings. Check entries can include `job.first_failed_step` and `previous_success`. An active queue appears under `merge_queue`. With `--workflow`, the report includes `observed_runs`, `triggers`, and optional job details.
 
-By default, a report exits with `0`. An operational error exits with `1` and invalid usage with `2`. A watch timeout exits with `124` and an interrupted watch with `130`. With `--exit-code`, a ready or merged PR exits with `0`, a blocked, waiting, or closed PR with `3`, and unknown readiness with `4`.
+By default, a report exits with `0`. An operational error exits with `1`, invalid usage with `2`, an expired watch timeout with `124`, and an interrupted watch with `130`. With `--exit-code`, a ready or merged PR exits with `0`, a blocked, waiting, or closed PR with `3`, and unknown readiness with `4`.
 
 </details>
 

@@ -38,6 +38,10 @@ type testSource struct {
 	jobRun       int64
 	message      string
 	commitReads  int
+
+	workflowStates     map[string]string
+	workflowStateErr   error
+	workflowStateReads []string
 }
 
 func sampleSource() *testSource {
@@ -71,6 +75,17 @@ func (s *testSource) Workflow(_ context.Context, _ github.Repository, _, sha str
 		return nil, github.ErrNotFound
 	}
 	return []byte(data), nil
+}
+
+func (s *testSource) WorkflowState(_ context.Context, _ github.Repository, path string) (string, error) {
+	s.workflowStateReads = append(s.workflowStateReads, path)
+	if state, ok := s.workflowStates[path]; ok {
+		return state, nil
+	}
+	if s.workflowStateErr != nil {
+		return "", s.workflowStateErr
+	}
+	return "active", nil
 }
 
 func (s *testSource) Files(context.Context, github.PullRequest) (github.FileList, error) {

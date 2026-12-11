@@ -14,6 +14,7 @@ import (
 type githubSource interface {
 	PullRequest(context.Context, string, string) (github.PullRequest, error)
 	Workflow(context.Context, github.Repository, string, string) ([]byte, error)
+	WorkflowState(context.Context, github.Repository, string) (string, error)
 	Files(context.Context, github.PullRequest) (github.FileList, error)
 	Runs(context.Context, github.PullRequest) ([]github.Run, error)
 	Run(context.Context, github.Repository, int64) (github.Run, error)

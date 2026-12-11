@@ -44,6 +44,26 @@ type runResponse struct {
 	} `json:"pull_requests"`
 }
 
+// WorkflowState reads the current Actions metadata for the workflow in repo.
+func (c *Client) WorkflowState(ctx context.Context, repo Repository, path string) (string, error) {
+	name, err := workflowFileName(path)
+	if err != nil {
+		return "", err
+	}
+	var metadata struct {
+		Path  string `json:"path"`
+		State string `json:"state"`
+	}
+	endpoint := repo.endpoint("actions/workflows/" + url.PathEscape(name))
+	if err := c.getJSON(ctx, repo, endpoint, &metadata); err != nil {
+		return "", err
+	}
+	if metadata.Path != workflowDirectory+name || metadata.State == "" {
+		return "", fmt.Errorf("GitHub did not return Actions state for %s", path)
+	}
+	return metadata.State, nil
+}
+
 // Runs fetches candidates for the PR's head commit, including events other than pull_request.
 // A caller must still match a run to the PR and workflow before interpreting it.
 func (c *Client) Runs(ctx context.Context, pr PullRequest) ([]Run, error) {

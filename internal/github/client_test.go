@@ -150,6 +150,27 @@ func TestWorkflowClassifiesOnly404AsNotFound(t *testing.T) {
 	}
 }
 
+func TestWorkflowStateUsesFilenameAndVerifiesMetadataPath(t *testing.T) {
+	repo := Repository{Owner: "team", Name: "project"}
+	path := ".github/workflows/ci checks.yaml"
+	request := apiArgs("github.com", "repos/team/project/actions/workflows/ci%20checks.yaml", false)
+	client := withCalls(t,
+		call{args: request, stdout: `{"path":".github/workflows/ci checks.yaml","state":"disabled_inactivity"}`},
+		call{args: request, stdout: `{"path":".github/workflows/other.yaml","state":"disabled_manually"}`},
+		call{args: request, stderr: "gh: Not Found (HTTP 404)", err: errors.New("exit status 1")},
+	)
+	state, err := client.WorkflowState(t.Context(), repo, path)
+	if err != nil || state != "disabled_inactivity" {
+		t.Fatalf("state = %q, error = %v", state, err)
+	}
+	if state, err := client.WorkflowState(t.Context(), repo, path); state != "" || err == nil {
+		t.Fatalf("state from mismatched path = %q, error = %v", state, err)
+	}
+	if state, err := client.WorkflowState(t.Context(), repo, path); state != "" || !errors.Is(err, ErrNotFound) {
+		t.Fatalf("state from missing workflow = %q, error = %v", state, err)
+	}
+}
+
 func TestFilesPaginatesAndTracksCompleteness(t *testing.T) {
 	pr := PullRequest{Repository: Repository{Owner: "team", Name: "project"}, Number: 23, ChangedFiles: 2}
 	calls := call{

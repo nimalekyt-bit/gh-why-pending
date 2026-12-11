@@ -159,10 +159,18 @@ func (c *Client) Files(ctx context.Context, pr PullRequest) (FileList, error) {
 	return FileList{Files: files, Complete: len(files) == pr.ChangedFiles}, nil
 }
 
-func (c *Client) Workflow(ctx context.Context, repo Repository, path, sha string) ([]byte, error) {
+func workflowFileName(path string) (string, error) {
 	name := strings.TrimPrefix(path, workflowDirectory)
 	if strings.ContainsAny(name, `/\`) || (!strings.HasSuffix(name, ".yml") && !strings.HasSuffix(name, ".yaml")) {
-		return nil, fmt.Errorf("invalid workflow path %q: use a YAML file in .github/workflows", path)
+		return "", fmt.Errorf("invalid workflow path %q: use a YAML file in .github/workflows", path)
+	}
+	return name, nil
+}
+
+func (c *Client) Workflow(ctx context.Context, repo Repository, path, sha string) ([]byte, error) {
+	name, err := workflowFileName(path)
+	if err != nil {
+		return nil, err
 	}
 	if sha == "" {
 		return nil, fmt.Errorf("the commit SHA is required to read workflow %s", path)

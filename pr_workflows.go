@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/nimalekyt-bit/gh-why-pending/internal/github"
 	"github.com/nimalekyt-bit/gh-why-pending/internal/workflow"
@@ -14,6 +15,7 @@ const githubActionsApp = 15368 // GitHub.com Actions integration ID
 
 type workflowDiagnosis struct {
 	Path          string        `json:"path"`
+	WorkflowState string        `json:"workflow_state,omitempty"`
 	CheckNames    []string      `json:"check_names,omitempty"`
 	PreviousNames []string      `json:"previous_check_names,omitempty"`
 	Triggers      []trigger     `json:"triggers"`
@@ -103,5 +105,39 @@ func discoverWorkflows(ctx context.Context, model *triggerModel, names []string,
 		result = append(result, *candidate)
 	}
 	slices.SortFunc(result, func(a, b workflowDiagnosis) int { return cmp.Compare(a.Path, b.Path) })
+	if len(names) > 0 {
+		for i := range result {
+			candidate := &result[i]
+			state, err := source.WorkflowState(ctx, pr.Repository, candidate.Path)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("Could not verify the current Actions state for %s: %v", candidate.Path, err))
+				continue
+			}
+			candidate.WorkflowState = state
+		}
+	}
 	return result, unmatched, warnings
+}
+
+func writeWorkflowState(text *strings.Builder, state string) {
+	var disabled string
+	switch state {
+	case "", "active":
+		return
+	case "disabled_manually":
+		disabled = "manually disabled"
+	case "disabled_inactivity":
+		disabled = "disabled for inactivity"
+	case "disabled_fork":
+		disabled = "disabled in this fork"
+	case "deleted":
+		fmt.Fprintln(text, "    GitHub Actions currently reports this workflow as deleted.")
+		fmt.Fprintln(text, "    Check whether a replacement workflow should report this check.")
+		return
+	default:
+		fmt.Fprintf(text, "    GitHub Actions currently reports state %q.\n", oneLine(state))
+		return
+	}
+	fmt.Fprintf(text, "    GitHub Actions currently reports this workflow as %s.\n", disabled)
+	fmt.Fprintln(text, "    If this workflow should run, a repository maintainer can re-enable it from the Actions page.")
 }

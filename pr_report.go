@@ -100,6 +100,7 @@ func (report prReport) write(out io.Writer) error {
 			fmt.Fprintf(&text, " [previously reported %s]", oneLine(strings.Join(candidate.PreviousNames, ", ")))
 		}
 		fmt.Fprintln(&text)
+		writeWorkflowState(&text, candidate.WorkflowState)
 		if len(candidate.ObservedRuns) > 0 {
 			run := candidate.ObservedRuns[0]
 			association := "confirmed PR run"

@@ -115,7 +115,7 @@ func TestPRReportInspectsPRWorkflowsWhenNoChecksAreReported(t *testing.T) {
 	report := jsonPRReport(t, source, "23", "--event", "pull_request")
 	if report.Outcome != "no_checks_reported" || len(report.Checks) != 0 ||
 		len(report.Workflows) != 1 || report.Workflows[0].Path != ".github/workflows/ci.yml" ||
-		report.Workflows[0].Triggers[0].Reason != "path_filtered" {
+		report.Workflows[0].Triggers[0].Reason != "path_filtered" || len(source.workflowStateReads) != 0 {
 		t.Fatalf("no-check overview: %+v", report)
 	}
 }

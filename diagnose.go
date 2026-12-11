@@ -33,21 +33,22 @@ type githubSource interface {
 }
 
 type report struct {
-	Queue        *github.QueueStatus `json:"merge_queue,omitempty"`
-	Repository   string              `json:"repository"`
-	PullRequest  int                 `json:"pull_request"`
-	URL          string              `json:"url"`
-	State        string              `json:"state"`
-	BaseBranch   string              `json:"base_branch"`
-	HeadSHA      string              `json:"head_sha"`
-	Workflow     string              `json:"workflow"`
-	Activity     string              `json:"activity"`
-	Outcome      string              `json:"outcome"`
-	RunLookup    string              `json:"run_lookup"`
-	ObservedRuns []observedRun       `json:"observed_runs"`
-	Triggers     []trigger           `json:"triggers"`
-	Check        *checkResult        `json:"check,omitempty"`
-	Warnings     []string            `json:"warnings,omitempty"`
+	Queue         *github.QueueStatus `json:"merge_queue,omitempty"`
+	Repository    string              `json:"repository"`
+	PullRequest   int                 `json:"pull_request"`
+	URL           string              `json:"url"`
+	State         string              `json:"state"`
+	BaseBranch    string              `json:"base_branch"`
+	HeadSHA       string              `json:"head_sha"`
+	Workflow      string              `json:"workflow"`
+	WorkflowState string              `json:"workflow_state,omitempty"`
+	Activity      string              `json:"activity"`
+	Outcome       string              `json:"outcome"`
+	RunLookup     string              `json:"run_lookup"`
+	ObservedRuns  []observedRun       `json:"observed_runs"`
+	Triggers      []trigger           `json:"triggers"`
+	Check         *checkResult        `json:"check,omitempty"`
+	Warnings      []string            `json:"warnings,omitempty"`
 }
 
 type observedRun struct {
@@ -117,6 +118,10 @@ func diagnose(ctx context.Context, source githubSource, opts options) (report, e
 	result.RunLookup = lookup
 	result.Warnings = append(result.Warnings, warnings...)
 	result.ObservedRuns = associateRuns(pr, opts, runs, model.groupSHA)
+	result.WorkflowState, err = source.WorkflowState(ctx, pr.Repository, opts.workflow)
+	if err != nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("Could not verify the current Actions state for %s: %v", opts.workflow, err))
+	}
 	if opts.check != "" {
 		result.Check = checkJobs(ctx, source, pr.Repository, result.ObservedRuns, opts.check)
 	}

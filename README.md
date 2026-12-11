@@ -6,6 +6,11 @@ Find what blocks a GitHub pull request from merging and see what to do next.
 [![CI status](https://github.com/nimalekyt-bit/gh-why-pending/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nimalekyt-bit/gh-why-pending/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-496074?style=flat-square)](./LICENSE)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/readme-hero-dark.png">
+  <img src="./assets/readme-hero-light.png" alt="A pull request blocked by requested changes even though all required checks passed." width="960">
+</picture>
+
 ## Install
 
 Install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`. Prebuilt releases cover Linux, macOS, and Windows on x86-64 and ARM64.
@@ -13,6 +18,8 @@ Install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth logi
 ```sh
 gh extension install nimalekyt-bit/gh-why-pending
 ```
+
+## Demo
 
 Try a public pull request from any directory.
 
@@ -30,21 +37,14 @@ cli/cli#15293  Changes requested in review
   All 3 required checks passed.
 ```
 
-This excerpt was captured with `v0.5.1`. In your own checkout, run `gh why-pending` to inspect the current branch's PR. From elsewhere, pass a URL or use `-R OWNER/REPO` with a PR number or branch.
-
-## Demo
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./assets/readme-hero-dark.png">
-  <img src="./assets/readme-hero-light.png" alt="" width="960">
-</picture>
-
 <details>
 <summary>Terminal preview</summary>
 
 ![Terminal capture of the public PR example above.](./assets/readme-demo.png)
 
 </details>
+
+This excerpt was captured with `v0.5.1`. In your own checkout, run `gh why-pending` to inspect the current branch's PR. From elsewhere, pass a URL or use `-R OWNER/REPO` with a PR number or branch.
 
 To investigate a specific workflow, focus the report on its YAML file.
 

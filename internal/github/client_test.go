@@ -84,6 +84,44 @@ func TestResolvePullFromCurrentBranch(t *testing.T) {
 	}
 }
 
+func TestResolvePullFromHeadBranch(t *testing.T) {
+	t.Setenv("GH_HOST", "ghe.example.com")
+	for _, tt := range []struct {
+		name, selector, override, repoArg, positional, found, wantErr string
+	}{
+		{"current repository", "feature/name", "", "", "feature/name", "team/project", ""},
+		{"GitHub.com override", "feature/name", "github.com/Team/Project", "github.com/Team/Project", "feature/name", "team/project", ""},
+		{"Enterprise default", "feature/name", "team/project", "ghe.example.com/team/project", "feature/name", "ghe.example.com/team/project", ""},
+		{"dash-prefixed selector", "--web", "", "", "--web", "team/project", ""},
+		{"number has precedence", "#023", "", "", "23", "team/project", ""},
+		{"unexpected repository", "feature/name", "github.com/team/project", "github.com/team/project", "feature/name", "team/other", "does not match --repo"},
+		{"unexpected host", "feature/name", "github.com/team/project", "github.com/team/project", "feature/name", "ghe.example.com/team/project", "does not match --repo"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			args := []string{"pr", "view", "--json", "url"}
+			if tt.repoArg != "" {
+				args = append(args, "--repo", tt.repoArg)
+			}
+			hostPath := tt.found
+			if strings.Count(hostPath, "/") == 1 {
+				hostPath = "github.com/" + hostPath
+			}
+			client := withCalls(t, call{
+				args:   append(args, "--", tt.positional),
+				stdout: fmt.Sprintf(`{"url":"https://%s/pull/23"}`, hostPath),
+			})
+			repo, number, err := client.resolvePull(t.Context(), tt.selector, tt.override)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("got %v, want error containing %q", err, tt.wantErr)
+				}
+			} else if err != nil || repo.String() != tt.found || number != 23 {
+				t.Fatalf("resolved %v#%d: %v", repo, number, err)
+			}
+		})
+	}
+}
+
 func TestResolvePullRejectsUnconfirmedHostAndRepoMismatch(t *testing.T) {
 	t.Setenv("GH_HOST", "")
 	client := withCalls(t)
@@ -95,6 +133,7 @@ func TestResolvePullRejectsUnconfirmedHostAndRepoMismatch(t *testing.T) {
 		{"https://user:secret@github.com/team/project/pull/23", "", "invalid pull request URL"},
 		{"https://github.com/team/project/issues/23", "", "invalid pull request URL"},
 		{"0", "", "positive number"},
+		{"", "team/project", "when using --repo"},
 	} {
 		_, _, err := client.resolvePull(context.Background(), tc.selector, tc.override)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {

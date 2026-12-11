@@ -27,7 +27,7 @@ Sign in to the [GitHub CLI](https://cli.github.com/) with `gh auth login`. Prebu
 gh extension install nimalekyt-bit/gh-why-pending
 ```
 
-Run it from a branch with an open PR, or pass a PR number or URL.
+Run it from a branch with an open PR, or pass a PR number, URL, or head branch.
 
 ```sh
 gh why-pending
@@ -60,11 +60,14 @@ gh why-pending 15293 -R cli/cli --workflow lint.yml --event pull_request
 
 ## Usage
 
-A PR number resolves against the current repository. Omit it to use the PR for the current branch, or pass a URL to run from any directory. The overview starts with merge readiness and the next action, followed by check details. Use `--workflow` for the trigger and run history of one file.
+A PR number or head branch resolves against the current repository or the repository passed with `-R`. Omit the selector to use the PR for the current branch, or pass a URL to run from any directory. The overview starts with merge readiness and the next action, followed by check details. Use `--workflow` for the trigger and run history of one file.
 
 ```sh
 # Diagnose a PR from outside its checkout
 gh why-pending https://github.com/OWNER/REPO/pull/123
+
+# Find the PR for a head branch
+gh why-pending feature/name -R OWNER/REPO
 
 # Look up a check by its name in GitHub
 gh why-pending 123 -R OWNER/REPO --check "unit tests"

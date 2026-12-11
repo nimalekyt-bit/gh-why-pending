@@ -133,7 +133,7 @@ func parseOptions(args []string) (options, *pflag.FlagSet, error) {
 		return opts, flags, nil
 	}
 	if flags.NArg() > 1 {
-		return opts, flags, fmt.Errorf("expected at most one pull request number or URL")
+		return opts, flags, fmt.Errorf("expected at most one pull request number, URL, or branch")
 	}
 	if flags.NArg() == 1 {
 		opts.pr = flags.Arg(0)
@@ -179,7 +179,7 @@ func workflowPath(value string) (string, error) {
 func printHelp(out io.Writer, flags *pflag.FlagSet) {
 	fmt.Fprintln(out, "Explain what is blocking a GitHub pull request from merging.")
 	fmt.Fprintln(out)
-	fmt.Fprintln(out, "Usage: gh why-pending [<number> | <url>] [flags]")
+	fmt.Fprintln(out, "Usage: gh why-pending [<number> | <url> | <branch>] [flags]")
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "With no pull request argument, use the pull request for the current branch.")
 	fmt.Fprintln(out, "Use --workflow to inspect one file's triggers and runs.")
@@ -187,6 +187,7 @@ func printHelp(out io.Writer, flags *pflag.FlagSet) {
 	fmt.Fprint(out, flags.FlagUsages())
 	fmt.Fprintln(out, "\nExamples:")
 	fmt.Fprintln(out, "  gh why-pending 123")
+	fmt.Fprintln(out, "  gh why-pending feature/name -R OWNER/REPO")
 	fmt.Fprintln(out, "  gh why-pending 123 --check 'unit tests'")
 	fmt.Fprintln(out, "  gh why-pending 123 --workflow ci.yml")
 	fmt.Fprintln(out, "  gh why-pending 123 --watch --interval 10s")

@@ -107,8 +107,9 @@ func (c *Client) resolvePull(ctx context.Context, selector, repoOverride string)
 		}
 		return repo, number, nil
 	}
-	if selector != "" {
-		number, err := parsePullNumber(strings.TrimPrefix(selector, "#"))
+	numberText := strings.TrimPrefix(selector, "#")
+	if pullNumber.MatchString(numberText) {
+		number, err := parsePullNumber(numberText)
 		if err != nil {
 			return Repository{}, 0, err
 		}
@@ -116,12 +117,16 @@ func (c *Client) resolvePull(ctx context.Context, selector, repoOverride string)
 			return override, number, nil
 		}
 		selector = strconv.Itoa(number)
-	} else if repoOverride != "" {
-		return Repository{}, 0, fmt.Errorf("give a pull request number when using --repo")
+	} else if selector == "" && repoOverride != "" {
+		return Repository{}, 0, fmt.Errorf("give a pull request number, URL, or branch when using --repo")
 	}
 	args := []string{"pr", "view", "--json", "url"}
+	if repoOverride != "" {
+		// An explicit GitHub.com override must take precedence over GH_HOST.
+		args = append(args, "--repo", override.Host+"/"+override.Owner+"/"+override.Name)
+	}
 	if selector != "" {
-		args = append(args, selector)
+		args = append(args, "--", selector)
 	}
 	output, err := c.execute(ctx, args...)
 	if err != nil {
@@ -133,7 +138,11 @@ func (c *Client) resolvePull(ctx context.Context, selector, repoOverride string)
 	if err := json.Unmarshal(output, &locator); err != nil {
 		return Repository{}, 0, fmt.Errorf("decode gh pr view response: %w", err)
 	}
-	return parsePullURL(locator.URL)
+	repo, number, err := parsePullURL(locator.URL)
+	if err == nil && repoOverride != "" && !strings.EqualFold(repo.String(), override.String()) {
+		return Repository{}, 0, fmt.Errorf("pull request selected by gh pr view is for %s, which does not match --repo %s", repo, override)
+	}
+	return repo, number, err
 }
 
 type FileList struct {

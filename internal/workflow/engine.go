@@ -128,22 +128,26 @@ type eventTrigger struct {
 	paths      *filter
 }
 
-func parseTrigger(data []byte, event string) (eventTrigger, error) {
+func workflowFields(data []byte) (map[string]field, error) {
 	var document, trailing yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&document); err != nil {
-		return eventTrigger{}, fmt.Errorf("read workflow YAML: %w", err)
+		return nil, fmt.Errorf("read workflow YAML: %w", err)
 	}
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		if err != nil {
-			return eventTrigger{}, fmt.Errorf("read workflow YAML: %w", err)
+			return nil, fmt.Errorf("read workflow YAML: %w", err)
 		}
-		return eventTrigger{}, fmt.Errorf("expected a single workflow YAML document")
+		return nil, fmt.Errorf("expected a single workflow YAML document")
 	}
 	if len(document.Content) == 0 {
-		return eventTrigger{}, fmt.Errorf("workflow YAML is empty")
+		return nil, fmt.Errorf("workflow YAML is empty")
 	}
-	fields, err := readMapping(document.Content[0])
+	return readMapping(document.Content[0])
+}
+
+func parseTrigger(data []byte, event string) (eventTrigger, error) {
+	fields, err := workflowFields(data)
 	if err != nil {
 		return eventTrigger{}, err
 	}

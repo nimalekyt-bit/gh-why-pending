@@ -7,7 +7,7 @@ import (
 	"unicode"
 )
 
-func writeReport(out io.Writer, report report) error {
+func (report report) write(out io.Writer) error {
 	var text strings.Builder
 	fmt.Fprintf(&text, "%s#%d  %s\n", oneLine(report.Repository), report.PullRequest, oneLine(report.Workflow))
 	fmt.Fprintf(&text, "Base %s | head %s\n", oneLine(report.BaseBranch), shortSHA(report.HeadSHA))
@@ -36,16 +36,7 @@ func writeReport(out io.Writer, report report) error {
 	if len(report.Triggers) > 0 {
 		fmt.Fprintf(&text, "\nCurrent trigger model for %s\n", oneLine(report.Activity))
 		for _, trigger := range report.Triggers {
-			fmt.Fprintf(&text, "  %s — %s\n", oneLine(trigger.Event), strings.ReplaceAll(trigger.Status, "_", " "))
-			if trigger.Line > 0 {
-				fmt.Fprintf(&text, "    %s:%d  ", oneLine(report.Workflow), trigger.Line)
-			} else {
-				fmt.Fprint(&text, "    ")
-			}
-			fmt.Fprintln(&text, oneLine(trigger.Detail))
-			if trigger.Next != "" {
-				fmt.Fprintf(&text, "    Next: %s\n", oneLine(trigger.Next))
-			}
+			writeTrigger(&text, report.Workflow, trigger, "  ")
 		}
 	}
 
@@ -78,6 +69,18 @@ func writeReport(out io.Writer, report report) error {
 	}
 	_, err := io.WriteString(out, text.String())
 	return err
+}
+
+func writeTrigger(text *strings.Builder, path string, entry trigger, indent string) {
+	fmt.Fprintf(text, "%s%s — %s\n", indent, oneLine(entry.Event), statusLabel(entry.Status))
+	fmt.Fprintf(text, "%s  ", indent)
+	if entry.Line > 0 {
+		fmt.Fprintf(text, "%s:%d  ", oneLine(path), entry.Line)
+	}
+	fmt.Fprintln(text, oneLine(entry.Detail))
+	if entry.Next != "" {
+		fmt.Fprintf(text, "%s  Next: %s\n", indent, oneLine(entry.Next))
+	}
 }
 
 func summary(outcome string) string {

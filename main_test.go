@@ -13,21 +13,26 @@ import (
 )
 
 type testSource struct {
-	pr          github.PullRequest
-	nextPR      *github.PullRequest
-	prErr       error
-	prReads     int
-	workflows   map[string]string
-	files       github.FileList
-	fileReads   int
-	runs        []github.Run
-	runsErr     error
-	targetRuns  []github.Run
-	targetErr   error
-	jobs        []github.Job
-	jobRun      int64
-	message     string
-	commitReads int
+	pr           github.PullRequest
+	nextPR       *github.PullRequest
+	prErr        error
+	prReads      int
+	workflows    map[string]string
+	catalog      map[string][]github.WorkflowFile
+	catalogReads int
+	snapshot     github.CheckSnapshot
+	checkErrors  []error
+	required     github.Requirements
+	files        github.FileList
+	fileReads    int
+	runs         []github.Run
+	runsErr      error
+	targetRuns   []github.Run
+	targetErr    error
+	jobs         []github.Job
+	jobRun       int64
+	message      string
+	commitReads  int
 }
 
 func sampleSource() *testSource {
@@ -88,6 +93,24 @@ func (s *testSource) Jobs(_ context.Context, _ github.Repository, id int64) ([]g
 func (s *testSource) HeadCommitMessage(context.Context, github.PullRequest) (string, error) {
 	s.commitReads++
 	return s.message, nil
+}
+
+func (s *testSource) Checks(context.Context, github.PullRequest) (github.CheckSnapshot, error) {
+	if len(s.checkErrors) > 0 {
+		err := s.checkErrors[0]
+		s.checkErrors = s.checkErrors[1:]
+		return s.snapshot, err
+	}
+	return s.snapshot, nil
+}
+
+func (s *testSource) Requirements(context.Context, github.PullRequest) github.Requirements {
+	return s.required
+}
+
+func (s *testSource) Workflows(_ context.Context, _ github.Repository, sha string) ([]github.WorkflowFile, error) {
+	s.catalogReads++
+	return s.catalog[sha], nil
 }
 
 func runTestCLI(t *testing.T, source *testSource, args ...string) (int, string, string) {

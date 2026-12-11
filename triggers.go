@@ -17,10 +17,12 @@ type triggerModel struct {
 	opts     options
 	files    github.FileList
 	readDiff bool
+	readHead bool
+	marker   string
 	warnings []string
 }
 
-func (m *triggerModel) evaluate(ctx context.Context, event string) trigger {
+func (m *triggerModel) revision(ctx context.Context, event string) trigger {
 	entry := trigger{Event: event}
 	if !strings.EqualFold(m.pr.Repository.Host, "github.com") {
 		return entry.unknown("unsupported_host",
@@ -36,11 +38,11 @@ func (m *triggerModel) evaluate(ctx context.Context, event string) trigger {
 	}
 
 	if event == pullRequest {
-		entry.WorkflowSHA = m.pr.MergeSHA
-		if m.pr.Mergeable == nil || entry.WorkflowSHA == "" {
+		if m.pr.Mergeable == nil || m.pr.MergeSHA == "" {
 			return entry.unknown("merge_commit_unavailable",
 				"GitHub has not supplied a usable test merge commit yet.", "Wait for the PR's mergeability to finish computing and try again.")
 		}
+		entry.WorkflowSHA = m.pr.MergeSHA
 	} else {
 		var err error
 		entry.WorkflowSHA, err = m.source.DefaultBranch(ctx, m.pr.Repository)
@@ -49,7 +51,14 @@ func (m *triggerModel) evaluate(ctx context.Context, event string) trigger {
 				fmt.Sprintf("Could not resolve the base repository's default branch: %v", err), "")
 		}
 	}
+	return entry
+}
 
+func (m *triggerModel) evaluate(ctx context.Context, event string) trigger {
+	entry := m.revision(ctx, event)
+	if entry.WorkflowSHA == "" {
+		return entry
+	}
 	data, err := m.source.Workflow(ctx, m.pr.Repository, m.opts.workflow, entry.WorkflowSHA)
 	if errors.Is(err, github.ErrNotFound) {
 		return entry.unknown("workflow_not_found", "GitHub did not return this workflow file at the evaluated revision.",
@@ -58,13 +67,17 @@ func (m *triggerModel) evaluate(ctx context.Context, event string) trigger {
 	if err != nil {
 		return entry.unknown("workflow_unavailable", fmt.Sprintf("Could not read this workflow at the evaluated revision: %v", err), "")
 	}
+	return m.evaluateYAML(ctx, entry, data)
+}
 
+func (m *triggerModel) evaluateYAML(ctx context.Context, entry trigger, data []byte) trigger {
 	input := workflow.Input{
-		Event: event, Activity: m.opts.activity, BaseBranch: m.pr.BaseRef,
+		Event: entry.Event, Activity: m.opts.activity, BaseBranch: m.pr.BaseRef,
 		ChangedFiles: m.pr.ChangedFiles, Commits: m.pr.Commits,
 		FilesComplete: m.pr.ChangedFiles == 0,
 	}
-	entry.Result, err = workflow.Evaluate(data, input)
+	result, err := workflow.Evaluate(data, input)
+	entry.Result = result
 	if err == nil && entry.Reason == "path_data_incomplete" {
 		m.loadFiles(ctx)
 		input.FilesComplete = m.files.Complete
@@ -77,11 +90,8 @@ func (m *triggerModel) evaluate(ctx context.Context, event string) trigger {
 		return entry.unknown("invalid_workflow", fmt.Sprintf("Could not evaluate the workflow YAML: %v", err),
 			"Check the workflow's on configuration and the Actions filter syntax.")
 	}
-	if entry.Status == "matches" && event == pullRequest {
-		message, err := m.source.HeadCommitMessage(ctx, m.pr)
-		if err != nil {
-			m.warnings = append(m.warnings, fmt.Sprintf("Could not check the HEAD commit for Actions skip instructions: %v", err))
-		} else if marker := skipInstruction(message); marker != "" {
+	if entry.Status == "matches" && entry.Event == pullRequest {
+		if marker := m.headSkipInstruction(ctx); marker != "" {
 			entry.Result = workflow.Result{
 				Status: "skipped", Reason: "commit_skip_instruction",
 				Detail: fmt.Sprintf("The PR's HEAD commit contains the Actions skip instruction %q.", marker),
@@ -92,6 +102,19 @@ func (m *triggerModel) evaluate(ctx context.Context, event string) trigger {
 	}
 	entry.Next = triggerAdvice(entry.Reason)
 	return entry
+}
+
+func (m *triggerModel) headSkipInstruction(ctx context.Context) string {
+	if !m.readHead {
+		m.readHead = true
+		message, err := m.source.HeadCommitMessage(ctx, m.pr)
+		if err != nil {
+			m.warnings = append(m.warnings, fmt.Sprintf("Could not check the HEAD commit for Actions skip instructions: %v", err))
+		} else {
+			m.marker = skipInstruction(message)
+		}
+	}
+	return m.marker
 }
 
 func (entry trigger) unknown(reason, detail, next string) trigger {

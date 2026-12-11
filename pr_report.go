@@ -1,0 +1,109 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"strings"
+)
+
+func (report prReport) write(out io.Writer) error {
+	var text strings.Builder
+	fmt.Fprintf(&text, "%s#%d  PR checks\n", oneLine(report.Repository), report.PullRequest)
+	fmt.Fprintf(&text, "Base %s | head %s | %s", oneLine(report.BaseBranch), shortSHA(report.HeadSHA), oneLine(report.State))
+	if report.MergeState != "" {
+		fmt.Fprintf(&text, " | merge state %s", statusLabel(report.MergeState))
+	}
+	fmt.Fprintln(&text)
+	if report.CheckCommit == "merge" {
+		fmt.Fprintf(&text, "Checks on the test merge commit %s\n", shortSHA(report.MergeSHA))
+	}
+
+	counts := report.checkCounts()
+	if len(report.Checks) == 0 {
+		if report.ChecksComplete {
+			fmt.Fprintln(&text, "GitHub returned no checks for this PR.")
+		} else {
+			fmt.Fprintln(&text, "No checks could be confirmed.")
+		}
+	} else {
+		var summary []string
+		for _, category := range []string{"missing", "fail", "pending", "pass", "unknown"} {
+			if count := counts[category]; count > 0 {
+				label := category
+				switch category {
+				case "fail":
+					label = "failed"
+				case "pass":
+					label = "passed"
+				}
+				summary = append(summary, fmt.Sprintf("%d %s", count, label))
+			}
+		}
+		fmt.Fprintln(&text, strings.Join(summary, ", "))
+	}
+	for _, check := range report.Checks {
+		if check.Category == "pass" && report.CheckFilter == "" {
+			continue
+		}
+		fmt.Fprintf(&text, "  %s  %s", statusLabel(check.State), oneLine(check.Name))
+		var metadata []string
+		if check.Required {
+			metadata = append(metadata, "required")
+		}
+		if check.Workflow != "" {
+			metadata = append(metadata, oneLine(check.Workflow))
+		} else if check.App != "" {
+			metadata = append(metadata, oneLine(check.App))
+		} else if check.AppID > 0 {
+			metadata = append(metadata, fmt.Sprintf("app %d", check.AppID))
+		}
+		if len(metadata) > 0 {
+			fmt.Fprintf(&text, " [%s]", strings.Join(metadata, ", "))
+		}
+		fmt.Fprintln(&text)
+		if check.Detail != "" {
+			fmt.Fprintf(&text, "    %s\n", oneLine(check.Detail))
+		}
+		if check.URL != "" {
+			fmt.Fprintf(&text, "    %s\n", oneLine(check.URL))
+		}
+	}
+
+	if len(report.Workflows) > 0 {
+		fmt.Fprintf(&text, "\nWorkflows to inspect for %s\n", oneLine(report.Activity))
+	}
+	for _, candidate := range report.Workflows {
+		fmt.Fprintf(&text, "  %s", oneLine(candidate.Path))
+		if len(candidate.CheckNames) > 0 {
+			fmt.Fprintf(&text, " [matching job names %s]", oneLine(strings.Join(candidate.CheckNames, ", ")))
+		}
+		fmt.Fprintln(&text)
+		if len(candidate.ObservedRuns) > 0 {
+			run := candidate.ObservedRuns[0]
+			association := "confirmed PR run"
+			if run.Association == "same_head" {
+				association = "same-head candidate"
+			}
+			fmt.Fprintf(&text, "    %s %s (%s)\n", oneLine(run.Event), runState(run.Status, run.Conclusion), association)
+			if run.URL != "" {
+				fmt.Fprintf(&text, "      %s\n", oneLine(run.URL))
+			}
+		}
+		for _, entry := range candidate.Triggers {
+			writeTrigger(&text, candidate.Path, entry, "    ")
+		}
+	}
+
+	for _, warning := range report.Warnings {
+		fmt.Fprintf(&text, "\n%s\n", oneLine(warning))
+	}
+	_, err := io.WriteString(out, text.String())
+	return err
+}
+
+func statusLabel(state string) string {
+	if state == "" {
+		return "unknown"
+	}
+	return oneLine(strings.ReplaceAll(state, "_", " "))
+}

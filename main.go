@@ -63,7 +63,12 @@ func runCLI(ctx context.Context, source githubSource, args []string, stdout, std
 		return 0
 	}
 
-	report, err := diagnose(ctx, source, opts)
+	var result interface{ write(io.Writer) error }
+	if opts.workflow == "" {
+		result, err = diagnosePR(ctx, source, opts)
+	} else {
+		result, err = diagnose(ctx, source, opts)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "gh why-pending: %v\n", err)
 		return 1
@@ -72,9 +77,9 @@ func runCLI(ctx context.Context, source githubSource, args []string, stdout, std
 		encoder := json.NewEncoder(stdout)
 		encoder.SetIndent("", "  ")
 		encoder.SetEscapeHTML(false)
-		err = encoder.Encode(report)
+		err = encoder.Encode(result)
 	} else {
-		err = writeReport(stdout, report)
+		err = result.write(stdout)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "gh why-pending: write report: %v\n", err)
@@ -88,11 +93,11 @@ func parseOptions(args []string) (options, *pflag.FlagSet, error) {
 	flags := pflag.NewFlagSet("gh why-pending", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.SortFlags = false
-	flags.StringVarP(&opts.workflow, "workflow", "w", "", "Workflow filename or .github/workflows/ path (required)")
+	flags.StringVarP(&opts.workflow, "workflow", "w", "", "Focus on a workflow filename or .github/workflows/ path")
 	flags.StringVarP(&opts.repo, "repo", "R", "", "GitHub repository in [HOST/]OWNER/REPO format")
 	flags.StringVar(&opts.event, "event", "auto", "Event to model: auto, pull_request, or pull_request_target")
 	flags.StringVar(&opts.activity, "activity", "synchronize", "Pull request activity to model")
-	flags.StringVar(&opts.check, "check", "", "Look for this exact job name in the latest confirmed PR run")
+	flags.StringVar(&opts.check, "check", "", "Focus on a check name, or an exact job name with --workflow")
 	flags.BoolVar(&opts.json, "json", false, "Print a JSON report")
 	flags.BoolVar(&opts.version, "version", false, "Print the version")
 	flags.BoolVarP(&opts.help, "help", "h", false, "Show help")
@@ -108,13 +113,12 @@ func parseOptions(args []string) (options, *pflag.FlagSet, error) {
 	if flags.NArg() == 1 {
 		opts.pr = flags.Arg(0)
 	}
-	if opts.workflow == "" {
-		return opts, flags, fmt.Errorf("--workflow is required. Find filenames with 'gh workflow list --json name,path'")
-	}
-	var err error
-	opts.workflow, err = workflowPath(opts.workflow)
-	if err != nil {
-		return opts, flags, err
+	if flags.Changed("workflow") {
+		var err error
+		opts.workflow, err = workflowPath(opts.workflow)
+		if err != nil {
+			return opts, flags, err
+		}
 	}
 	if opts.event != "auto" && opts.event != pullRequest && opts.event != pullRequestTarget {
 		return opts, flags, fmt.Errorf("--event must be auto, pull_request, or pull_request_target")
@@ -123,7 +127,7 @@ func parseOptions(args []string) (options, *pflag.FlagSet, error) {
 		return opts, flags, fmt.Errorf("--activity must be a GitHub pull request activity such as opened or synchronize")
 	}
 	if flags.Changed("check") && strings.TrimSpace(opts.check) == "" {
-		return opts, flags, fmt.Errorf("--check requires an exact job name")
+		return opts, flags, fmt.Errorf("--check requires a check or job name")
 	}
 	return opts, flags, nil
 }
@@ -139,16 +143,17 @@ func workflowPath(value string) (string, error) {
 }
 
 func printHelp(out io.Writer, flags *pflag.FlagSet) {
-	fmt.Fprintln(out, "Explain why a GitHub Actions workflow is missing from a pull request.")
+	fmt.Fprintln(out, "Diagnose missing, pending, or failed checks on a GitHub pull request.")
 	fmt.Fprintln(out)
-	fmt.Fprintln(out, "Usage: gh why-pending [<number> | <url>] --workflow <file> [flags]")
+	fmt.Fprintln(out, "Usage: gh why-pending [<number> | <url>] [flags]")
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "With no pull request argument, use the pull request for the current branch.")
-	fmt.Fprintln(out, "The report shows observed runs and evaluates the current workflow for the modeled activity.")
+	fmt.Fprintln(out, "Use --workflow to inspect one file's triggers and runs.")
 	fmt.Fprintln(out)
 	fmt.Fprint(out, flags.FlagUsages())
 	fmt.Fprintln(out, "\nExamples:")
+	fmt.Fprintln(out, "  gh why-pending 123")
+	fmt.Fprintln(out, "  gh why-pending 123 --check 'unit tests'")
 	fmt.Fprintln(out, "  gh why-pending 123 --workflow ci.yml")
-	fmt.Fprintln(out, "  gh why-pending https://github.com/OWNER/REPO/pull/123 -w ci.yml --activity opened")
-	fmt.Fprintln(out, "  gh why-pending -w ci.yml --check 'unit tests' --json")
+	fmt.Fprintln(out, "  gh why-pending https://github.com/OWNER/REPO/pull/123 --json")
 }

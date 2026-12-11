@@ -188,6 +188,10 @@ func getPages[Page any](ctx context.Context, c *Client, repo Repository, endpoin
 	if err != nil {
 		return nil, err
 	}
+	return decodePages[Page](output, endpoint)
+}
+
+func decodePages[Page any](output []byte, operation string) ([]Page, error) {
 	decoder := json.NewDecoder(bytes.NewReader(output))
 	var pages []Page
 	for {
@@ -195,12 +199,12 @@ func getPages[Page any](ctx context.Context, c *Client, repo Repository, endpoin
 		err := decoder.Decode(&page)
 		if errors.Is(err, io.EOF) {
 			if len(pages) == 0 {
-				return nil, fmt.Errorf("empty GitHub response for %s", endpoint)
+				return nil, fmt.Errorf("empty GitHub response for %s", operation)
 			}
 			return pages, nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("decode GitHub response for %s: %w", endpoint, err)
+			return nil, fmt.Errorf("decode GitHub response for %s: %w", operation, err)
 		}
 		pages = append(pages, page)
 	}

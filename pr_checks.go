@@ -1,0 +1,219 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/nimalekyt-bit/gh-why-pending/internal/github"
+)
+
+type prReport struct {
+	Repository         string              `json:"repository"`
+	PullRequest        int                 `json:"pull_request"`
+	URL                string              `json:"url"`
+	State              string              `json:"state"`
+	BaseBranch         string              `json:"base_branch"`
+	HeadSHA            string              `json:"head_sha"`
+	MergeSHA           string              `json:"merge_sha,omitempty"`
+	MergeState         string              `json:"merge_state,omitempty"`
+	CheckCommit        string              `json:"check_commit"`
+	Activity           string              `json:"activity"`
+	CheckFilter        string              `json:"check_filter,omitempty"`
+	Outcome            string              `json:"outcome"`
+	ChecksComplete     bool                `json:"checks_complete"`
+	RequirementsLookup string              `json:"requirements_lookup"`
+	Checks             []prCheck           `json:"checks"`
+	Workflows          []workflowDiagnosis `json:"workflows,omitempty"`
+	Warnings           []string            `json:"warnings,omitempty"`
+}
+
+type prCheck struct {
+	github.Check
+	Category string `json:"category"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+func diagnosePR(ctx context.Context, source githubSource, opts options) (prReport, error) {
+	pr, snapshot, err := readPRChecks(ctx, source, opts)
+	if err != nil {
+		return prReport{}, err
+	}
+	report := prReport{
+		Repository: pr.Repository.String(), PullRequest: pr.Number, URL: pr.URL,
+		State: pr.State, BaseBranch: pr.BaseRef, HeadSHA: pr.HeadSHA,
+		MergeSHA: snapshot.MergeSHA, MergeState: snapshot.MergeState, CheckCommit: snapshot.Commit,
+		Activity: opts.activity, CheckFilter: opts.check, ChecksComplete: snapshot.Complete,
+		RequirementsLookup: "not_checked", Warnings: snapshot.Warnings,
+	}
+	var requirements []github.RequiredCheck
+	if pr.State == "open" {
+		configured := source.Requirements(ctx, pr)
+		requirements = configured.Checks
+		report.RequirementsLookup = "complete"
+		if !configured.Complete {
+			report.RequirementsLookup = "partial"
+		}
+		report.Warnings = append(report.Warnings, configured.Warnings...)
+	}
+	report.Checks = reconcileChecks(snapshot, requirements, opts.check)
+	report.Outcome = checksOutcome(report)
+	if pr.State == "open" {
+		// The check lookup has verified this test merge against the same PR.
+		pr.MergeSHA = snapshot.MergeSHA
+		report.addWorkflowDiagnostics(ctx, source, pr, opts)
+	}
+	return report, nil
+}
+
+func readPRChecks(ctx context.Context, source githubSource, opts options) (github.PullRequest, github.CheckSnapshot, error) {
+	for attempt := 0; ; attempt++ {
+		pr, err := source.PullRequest(ctx, opts.pr, opts.repo)
+		if err != nil {
+			return github.PullRequest{}, github.CheckSnapshot{}, err
+		}
+		snapshot, err := source.Checks(ctx, pr)
+		if attempt == 0 && errors.Is(err, github.ErrPullRequestChanged) {
+			continue
+		}
+		return pr, snapshot, err
+	}
+}
+
+func reconcileChecks(snapshot github.CheckSnapshot, requirements []github.RequiredCheck, checkFilter string) []prCheck {
+	checks := make([]prCheck, 0, len(snapshot.Checks))
+	byName := make(map[string][]int)
+	for _, check := range snapshot.Checks {
+		byName[check.Name] = append(byName[check.Name], len(checks))
+		checks = append(checks, prCheck{Check: check, Category: checkCategory(check.State)})
+	}
+	seen := make(map[github.RequiredCheck]bool)
+	for _, required := range requirements {
+		required.AppID = max(0, required.AppID)
+		if required.Name == "" || seen[required] {
+			continue
+		}
+		seen[required] = true
+		matched, unknownSource := false, false
+		for _, index := range byName[required.Name] {
+			check := &checks[index]
+			if required.AppID == 0 || check.AppID == required.AppID {
+				matched, check.Required = true, true
+			} else if check.AppID == 0 {
+				unknownSource = true
+			}
+		}
+		if matched {
+			continue
+		}
+		missing := unreportedCheck(required.Name, snapshot.Complete)
+		missing.Kind, missing.AppID, missing.Required = "requirement", required.AppID, true
+		if unknownSource {
+			missing.State, missing.Category = "source_unknown", "unknown"
+			missing.Detail = "A check with this name was reported. GitHub did not identify its source app."
+		} else if len(byName[required.Name]) > 0 {
+			missing.Detail = "A check with this name was reported by a different app."
+		}
+		checks = append(checks, missing)
+	}
+	if checkFilter != "" {
+		checks = slices.DeleteFunc(checks, func(check prCheck) bool {
+			return check.Name != checkFilter && (check.Workflow == "" || check.Workflow+" / "+check.Name != checkFilter)
+		})
+		if len(checks) == 0 {
+			checks = append(checks, unreportedCheck(checkFilter, snapshot.Complete))
+		}
+	}
+	slices.SortStableFunc(checks, func(a, b prCheck) int {
+		if a.Required != b.Required {
+			if a.Required {
+				return -1
+			}
+			return 1
+		}
+		if order := cmp.Compare(a.Name, b.Name); order != 0 {
+			return order
+		}
+		if order := cmp.Compare(a.Kind, b.Kind); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.AppID, b.AppID)
+	})
+	return checks
+}
+
+func unreportedCheck(name string, complete bool) prCheck {
+	check := prCheck{Check: github.Check{Name: name, Kind: "requested_check", State: "not_reported"}, Category: "missing"}
+	if !complete {
+		check.State, check.Category = "unknown", "unknown"
+		check.Detail = "GitHub returned incomplete check data for this PR."
+	}
+	return check
+}
+
+func checkCategory(state string) string {
+	switch state {
+	case "success", "neutral", "skipped":
+		return "pass"
+	case "error", "failure", "action_required", "cancelled", "stale", "startup_failure", "timed_out":
+		return "fail"
+	case "pending", "queued", "requested", "waiting", "in_progress":
+		return "pending"
+	case "expected", "not_reported":
+		return "missing"
+	default:
+		return "unknown"
+	}
+}
+
+func checksOutcome(report prReport) string {
+	counts := report.checkCounts()
+	switch {
+	case counts["missing"] > 0:
+		return "check_missing"
+	case counts["fail"] > 0:
+		return "check_failed"
+	case counts["pending"] > 0:
+		return "check_pending"
+	case counts["unknown"] > 0 || !report.ChecksComplete:
+		return "inconclusive"
+	case len(report.Checks) > 0:
+		return "checks_passing"
+	default:
+		return "no_checks_reported"
+	}
+}
+
+func (report prReport) checkCounts() map[string]int {
+	counts := make(map[string]int)
+	for _, check := range report.Checks {
+		counts[check.Category]++
+	}
+	return counts
+}
+
+func (report *prReport) addWorkflowDiagnostics(ctx context.Context, source githubSource, pr github.PullRequest, opts options) {
+	var missing []string
+	for _, check := range report.Checks {
+		if check.Category == "missing" && check.Kind != "commit_status" &&
+			(check.AppID == 0 || check.AppID == githubActionsApp) {
+			missing = append(missing, check.Name)
+		}
+	}
+	if len(missing) == 0 && (len(report.Checks) > 0 || !report.ChecksComplete) {
+		return
+	}
+	if !strings.EqualFold(pr.Repository.Host, "github.com") {
+		report.Warnings = append(report.Warnings, "Workflow trigger modeling is available on GitHub.com.")
+		return
+	}
+	workflows, unmatched, warnings := discoverWorkflows(ctx, source, pr, opts, missing)
+	report.Workflows = workflows
+	report.Warnings = append(report.Warnings, warnings...)
+	for _, name := range unmatched {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("No matching Actions job name was found in the readable workflows for %q.", name))
+	}
+}

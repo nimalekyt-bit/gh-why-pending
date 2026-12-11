@@ -20,6 +20,9 @@ type githubSource interface {
 	DefaultBranch(context.Context, github.Repository) (string, error)
 	Jobs(context.Context, github.Repository, int64) ([]github.Job, error)
 	HeadCommitMessage(context.Context, github.PullRequest) (string, error)
+	Checks(context.Context, github.PullRequest) (github.CheckSnapshot, error)
+	Requirements(context.Context, github.PullRequest) github.Requirements
+	Workflows(context.Context, github.Repository, string) ([]github.WorkflowFile, error)
 }
 
 type report struct {

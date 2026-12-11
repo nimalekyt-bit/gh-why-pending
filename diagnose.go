@@ -18,6 +18,7 @@ type githubSource interface {
 	Files(context.Context, github.PullRequest) (github.FileList, error)
 	Runs(context.Context, github.PullRequest) ([]github.Run, error)
 	Run(context.Context, github.Repository, int64) (github.Run, error)
+	PendingDeployments(context.Context, github.Repository, int64) ([]github.PendingDeployment, error)
 	TargetRuns(context.Context, github.PullRequest) ([]github.Run, error)
 	GroupRuns(context.Context, github.Repository, string) ([]github.Run, error)
 	DefaultBranch(context.Context, github.Repository) (string, error)
@@ -26,36 +27,39 @@ type githubSource interface {
 	HeadCommitMessage(context.Context, github.PullRequest) (string, error)
 	Checks(context.Context, github.PullRequest) (github.CheckSnapshot, error)
 	Reviews(context.Context, github.PullRequest, string) (github.ReviewDetails, error)
+	UnresolvedReviewThreads(context.Context, github.PullRequest) ([]github.ReviewThread, error)
 	CheckHistory(context.Context, github.PullRequest) ([]github.HistoricalCheck, error)
 	Requirements(context.Context, github.PullRequest) github.Requirements
 	Workflows(context.Context, github.Repository, string) ([]github.WorkflowFile, error)
 }
 
 type report struct {
-	Queue        *github.QueueStatus `json:"merge_queue,omitempty"`
-	Repository   string              `json:"repository"`
-	PullRequest  int                 `json:"pull_request"`
-	URL          string              `json:"url"`
-	State        string              `json:"state"`
-	BaseBranch   string              `json:"base_branch"`
-	HeadSHA      string              `json:"head_sha"`
-	Workflow     string              `json:"workflow"`
-	Activity     string              `json:"activity"`
-	Outcome      string              `json:"outcome"`
-	RunLookup    string              `json:"run_lookup"`
-	ObservedRuns []observedRun       `json:"observed_runs"`
-	Triggers     []trigger           `json:"triggers"`
-	Check        *checkResult        `json:"check,omitempty"`
-	Warnings     []string            `json:"warnings,omitempty"`
+	Queue         *github.QueueStatus `json:"merge_queue,omitempty"`
+	Repository    string              `json:"repository"`
+	PullRequest   int                 `json:"pull_request"`
+	URL           string              `json:"url"`
+	State         string              `json:"state"`
+	BaseBranch    string              `json:"base_branch"`
+	HeadSHA       string              `json:"head_sha"`
+	Workflow      string              `json:"workflow"`
+	WorkflowState string              `json:"workflow_state,omitempty"`
+	Activity      string              `json:"activity"`
+	Outcome       string              `json:"outcome"`
+	RunLookup     string              `json:"run_lookup"`
+	ObservedRuns  []observedRun       `json:"observed_runs"`
+	Triggers      []trigger           `json:"triggers"`
+	Check         *checkResult        `json:"check,omitempty"`
+	Warnings      []string            `json:"warnings,omitempty"`
 }
 
 type observedRun struct {
-	ID          int64  `json:"id"`
-	Event       string `json:"event"`
-	Status      string `json:"status"`
-	Conclusion  string `json:"conclusion,omitempty"`
-	URL         string `json:"url,omitempty"`
-	Association string `json:"association"`
+	ID                 int64                      `json:"id"`
+	Event              string                     `json:"event"`
+	Status             string                     `json:"status"`
+	Conclusion         string                     `json:"conclusion,omitempty"`
+	URL                string                     `json:"url,omitempty"`
+	Association        string                     `json:"association"`
+	PendingDeployments []github.PendingDeployment `json:"pending_deployments,omitempty"`
 }
 
 type trigger struct {
@@ -116,6 +120,13 @@ func diagnose(ctx context.Context, source githubSource, opts options) (report, e
 	result.RunLookup = lookup
 	result.Warnings = append(result.Warnings, warnings...)
 	result.ObservedRuns = associateRuns(pr, opts, runs, model.groupSHA)
+	result.WorkflowState, err = source.WorkflowState(ctx, pr.Repository, opts.workflow)
+	if err != nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("Could not verify the current Actions state for %s: %v", opts.workflow, err))
+	}
+	deployments := deploymentLookups{source: source}
+	deployments.enrichRuns(ctx, pr.Repository, result.ObservedRuns)
+	result.Warnings = append(result.Warnings, deployments.warnings...)
 	if opts.check != "" {
 		result.Check = checkJobs(ctx, source, pr.Repository, result.ObservedRuns, opts.check)
 	}
@@ -196,14 +207,7 @@ func associateRuns(pr github.PullRequest, opts options, runs []github.Run, group
 				continue
 			}
 			association = mergeGroup
-		case slices.Contains(run.PullRequests, pr.Number):
-			headSHA := run.PullRequestHeads[pr.Number]
-			if headSHA == "" {
-				headSHA = run.HeadSHA
-			}
-			if headSHA != pr.HeadSHA {
-				continue
-			}
+		case run.MatchesPullRequest(pr):
 			association = pullRequest
 		case len(run.PullRequests) == 0 && run.HeadSHA == pr.HeadSHA && run.HeadBranch == pr.HeadRef &&
 			run.HeadRepository != "" && strings.EqualFold(run.HeadRepository, pr.HeadRepository):

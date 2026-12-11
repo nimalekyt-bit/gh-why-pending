@@ -20,7 +20,21 @@ jobs:
       - name: Check out the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify the release tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            printf 'Use a release tag such as v1.2.3 or v1.2.3-rc.1\n' >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            printf 'Release tags must identify a commit reachable from main.\n' >&2
+            exit 1
+          fi
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -30,16 +44,12 @@ jobs:
       - name: Test the tagged revision
         run: go test -count=1 ./...
 
-      - name: Build and verify binaries
+      - name: Build binaries and record their checksums
         shell: bash
         env:
           CGO_ENABLED: '0'
         run: |
           set -euo pipefail
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            printf 'Use a release tag such as v1.2.3 or v1.2.3-rc.1\n' >&2
-            exit 1
-          fi
           mkdir -p dist
           for platform in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 windows-arm64; do
             IFS=- read -r target_os target_arch <<< "$platform"
@@ -50,12 +60,10 @@ jobs:
             GOOS="$target_os" GOARCH="$target_arch" go build -trimpath \
               -ldflags "-s -w -X main.version=$GITHUB_REF_NAME" -o "dist/$binary" .
           done
-          "./dist/gh-why-pending_${GITHUB_REF_NAME}_linux-amd64" --version | grep -Fx -- "$GITHUB_REF_NAME"
           cd dist
           sha256sum gh-why-pending_* > checksums.txt
-          sha256sum --check checksums.txt
 
-      - name: Upload verified binaries
+      - name: Stage binaries for native tests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extension-binaries
@@ -65,14 +73,58 @@ jobs:
           compression-level: 0
           overwrite: true
 
-  publish:
-    name: Publish and install extension
+  smoke:
+    name: Test staged ${{ matrix.platform }}
     needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, platform: linux-amd64}
+          - {runner: ubuntu-24.04-arm, platform: linux-arm64}
+          - {runner: macos-15-intel, platform: darwin-amd64}
+          - {runner: macos-15, platform: darwin-arm64}
+          - {runner: windows-2025, platform: windows-amd64}
+          - {runner: windows-11-arm, platform: windows-arm64}
+    steps:
+      - name: Check out release tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Download the staged release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-binaries
+          path: dist
+
+      - name: Run a GitHub CLI report using the staged binary
+        env:
+          WHY_PENDING_RELEASE_DIR: ${{ github.workspace }}/dist
+          WHY_PENDING_RELEASE_TAG: ${{ github.ref_name }}
+          WHY_PENDING_RELEASE_PLATFORM: ${{ matrix.platform }}
+        run: go test -count=1 -timeout 90s -run '^TestReleaseArtifact$' -v ./internal/releasesmoke
+
+  publish:
+    name: Publish the verified release
+    needs: smoke
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - name: Check out release notes and publication script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Download verified binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -83,33 +135,47 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-release.sh
+
+  verify:
+    name: Verify the published release and installation
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Verify the immutable release attestation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          (cd dist && sha256sum --check checksums.txt)
-          release_state=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --json isDraft --jq .isDraft 2>/dev/null || true)
-
-          if [[ "$release_state" == false ]]; then
-            gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --pattern checksums.txt --output published-checksums.txt
-            cmp dist/checksums.txt published-checksums.txt
-            exit 0
+          immutable=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isImmutable --jq .isImmutable)
+          if [[ "$immutable" == true ]]; then
+            for attempt in {1..5}; do
+              if gh release verify "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"; then
+                exit 0
+              fi
+              if [[ "$attempt" -lt 5 ]]; then
+                sleep 5
+              fi
+            done
+            exit 1
           fi
-
-          if [[ "$release_state" != true ]]; then
-            options=(--draft --verify-tag --generate-notes --title "gh-why-pending $GITHUB_REF_NAME")
-            if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-              options+=(--prerelease)
-            fi
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${options[@]}"
-          fi
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber -- dist/*
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+          printf '::warning::Release immutability is off. Enable it to get GitHub release attestations.\n'
 
       - name: Install the published extension
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           gh extension install "$GITHUB_REPOSITORY" --pin "$GITHUB_REF_NAME"
+
+      - name: Run the installed command
+        shell: bash
+        run: |
+          set -euo pipefail
           gh why-pending --version | grep -Fx -- "$GITHUB_REF_NAME"

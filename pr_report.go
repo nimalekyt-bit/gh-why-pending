@@ -86,6 +86,9 @@ func (report prReport) write(out io.Writer) error {
 		if check.URL != "" {
 			fmt.Fprintf(&text, "    %s\n", oneLine(check.URL))
 		}
+		if run := check.DeploymentRun; run != nil {
+			writePendingDeployments(&text, run.PendingDeployments, "    ")
+		}
 	}
 
 	if len(report.Workflows) > 0 {
@@ -114,6 +117,7 @@ func (report prReport) write(out io.Writer) error {
 			if run.URL != "" {
 				fmt.Fprintf(&text, "      %s\n", oneLine(run.URL))
 			}
+			writePendingDeployments(&text, run.PendingDeployments, "      ")
 		}
 		for _, entry := range candidate.Triggers {
 			writeTrigger(&text, candidate.Path, entry, "    ")
@@ -151,7 +155,18 @@ func (report prReport) writeReadiness(text *strings.Builder) {
 		if blocker.URL != "" {
 			fmt.Fprintf(text, "    %s\n", oneLine(blocker.URL))
 		}
+		if run := blocker.DeploymentRun; run != nil && run.URL != "" && run.URL != blocker.URL {
+			fmt.Fprintf(text, "    %s\n", oneLine(run.URL))
+		}
 		writeReviewDetails(text, blocker.Review)
+		for _, thread := range blocker.ReviewThreads {
+			if thread.URL != "" {
+				fmt.Fprintf(text, "    %s\n", oneLine(thread.URL))
+			}
+		}
+	}
+	if readiness.State == "blocked" {
+		writeReviewPolicy(text, report.ReviewPolicy)
 	}
 	if readiness.RequiredTotal > 0 && readiness.RequiredPassed == readiness.RequiredTotal &&
 		report.ChecksComplete && report.RequirementsLookup == "complete" {

@@ -18,15 +18,17 @@ type mergeReadiness struct {
 }
 
 type mergeBlocker struct {
-	Code       string                `json:"code"`
-	Summary    string                `json:"summary"`
-	Next       string                `json:"next,omitempty"`
-	Check      string                `json:"check,omitempty"`
-	CheckKind  string                `json:"check_kind,omitempty"`
-	CheckState string                `json:"check_state,omitempty"`
-	AppID      int64                 `json:"app_id,omitempty"`
-	URL        string                `json:"url,omitempty"`
-	Review     *github.ReviewDetails `json:"review,omitempty"`
+	ReviewThreads []github.ReviewThread `json:"review_threads,omitempty"`
+	Code          string                `json:"code"`
+	Summary       string                `json:"summary"`
+	Next          string                `json:"next,omitempty"`
+	Check         string                `json:"check,omitempty"`
+	CheckKind     string                `json:"check_kind,omitempty"`
+	CheckState    string                `json:"check_state,omitempty"`
+	AppID         int64                 `json:"app_id,omitempty"`
+	URL           string                `json:"url,omitempty"`
+	Review        *github.ReviewDetails `json:"review,omitempty"`
+	DeploymentRun *deploymentRun        `json:"deployment_run,omitempty"`
 }
 
 func assessReadiness(pr github.PullRequest, snapshot github.CheckSnapshot, checks []prCheck) mergeReadiness {
@@ -163,11 +165,15 @@ func checkBlocker(check prCheck, code, summary, next string) mergeBlocker {
 func (report *prReport) addBlockerHints() {
 	for i := range report.Readiness.Blockers {
 		blocker := &report.Readiness.Blockers[i]
+		if run := report.deploymentForBlocker(*blocker); run != nil {
+			blocker.DeploymentRun = run
+			blocker.Next = deploymentHint(run.PendingDeployments[0])
+			continue
+		}
 		switch blocker.Code {
 		case "required_check_failed":
 			for _, check := range report.Checks {
-				if check.Name == blocker.Check && check.Kind == blocker.CheckKind && check.AppID == blocker.AppID &&
-					check.URL == blocker.URL && check.Job != nil && check.Job.FirstFailedStep != nil {
+				if blocker.matchesCheck(check) && check.Job != nil && check.Job.FirstFailedStep != nil {
 					step := check.Job.FirstFailedStep
 					blocker.Next = fmt.Sprintf("Open the job and inspect step %d (%s).", step.Number, oneLine(step.Name))
 					break
@@ -182,17 +188,7 @@ func (report *prReport) addBlockerHints() {
 }
 
 func (report prReport) workflowHint(check string) string {
-	var match *workflowDiagnosis
-	for i := range report.Workflows {
-		candidate := &report.Workflows[i]
-		if !slices.Contains(candidate.CheckNames, check) && !slices.Contains(candidate.PreviousNames, check) {
-			continue
-		}
-		if match != nil {
-			return ""
-		}
-		match = candidate
-	}
+	match := report.uniqueWorkflowForCheck(check)
 	if match == nil {
 		return ""
 	}
@@ -218,6 +214,26 @@ func (report prReport) workflowHint(check string) string {
 		}
 	}
 	return hint
+}
+
+func (report prReport) uniqueWorkflowForCheck(check string) *workflowDiagnosis {
+	var match *workflowDiagnosis
+	for i := range report.Workflows {
+		candidate := &report.Workflows[i]
+		if !slices.Contains(candidate.CheckNames, check) && !slices.Contains(candidate.PreviousNames, check) {
+			continue
+		}
+		if match != nil {
+			return nil
+		}
+		match = candidate
+	}
+	return match
+}
+
+func (blocker mergeBlocker) matchesCheck(check prCheck) bool {
+	return check.Name == blocker.Check && check.Kind == blocker.CheckKind &&
+		check.AppID == blocker.AppID && check.URL == blocker.URL
 }
 
 func (readiness mergeReadiness) exitCode() int {

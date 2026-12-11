@@ -13,10 +13,11 @@ type RequiredCheck struct {
 }
 
 type Requirements struct {
-	RetryAfter time.Duration
-	Checks     []RequiredCheck
-	Complete   bool
-	Warnings   []string
+	ReviewPolicy ReviewPolicy
+	RetryAfter   time.Duration
+	Checks       []RequiredCheck
+	Complete     bool
+	Warnings     []string
 }
 
 func (c *Client) Requirements(ctx context.Context, pr PullRequest) Requirements {
@@ -61,6 +62,7 @@ func (c *Client) Requirements(ctx context.Context, pr PullRequest) Requirements 
 	type rule struct {
 		Type       string
 		Parameters struct {
+			ReviewPolicy
 			Checks []struct {
 				Context string
 				AppID   int64 `json:"integration_id"`
@@ -74,6 +76,9 @@ func (c *Client) Requirements(ctx context.Context, pr PullRequest) Requirements 
 	}
 	for _, page := range pages {
 		for _, rule := range page {
+			if rule.Type == "pull_request" {
+				result.ReviewPolicy = result.ReviewPolicy.Combine(rule.Parameters.ReviewPolicy)
+			}
 			if rule.Type != "required_status_checks" {
 				continue
 			}

@@ -5,22 +5,76 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
 type Run struct {
-	ID               int64
-	Path             string
-	URL              string
-	Event            string
-	Status           string
-	Conclusion       string
-	CreatedAt        time.Time
-	HeadSHA          string
-	HeadRepository   string
-	HeadBranch       string
-	PullRequests     []int
-	PullRequestHeads map[int]string
+	ID             int64
+	Path           string
+	URL            string
+	Event          string
+	Status         string
+	Conclusion     string
+	CreatedAt      time.Time
+	HeadSHA        string
+	HeadRepository string
+	HeadBranch     string
+	PullRequests   []RunPullRequest
+}
+
+type RunPullRequest struct {
+	Number            int
+	HeadSHA           string
+	BaseRepository    string
+	BaseRepositoryURL string
+	BaseRepositoryID  int64
+}
+
+// MatchesPullRequest confirms the PR revision and any available base repository identity.
+func (run Run) MatchesPullRequest(pr PullRequest) bool {
+	if pr.Number <= 0 || pr.HeadSHA == "" {
+		return false
+	}
+	var legacyMatch, baseIdentified bool
+	for _, pull := range run.PullRequests {
+		head := pull.HeadSHA
+		if head == "" {
+			head = run.HeadSHA
+		}
+		if pull.Number != pr.Number || head != pr.HeadSHA {
+			continue
+		}
+		if pull.BaseRepository == "" && pull.BaseRepositoryURL == "" && pull.BaseRepositoryID == 0 {
+			legacyMatch = true
+			continue
+		}
+		baseIdentified = true
+		if pull.matchesBaseRepository(pr) {
+			return true
+		}
+	}
+	return legacyMatch && !baseIdentified
+}
+
+func (pull RunPullRequest) matchesBaseRepository(pr PullRequest) bool {
+	if pull.BaseRepositoryID != 0 && pr.RepositoryID != 0 && pull.BaseRepositoryID != pr.RepositoryID {
+		return false
+	}
+	fullName := pr.Repository.Owner + "/" + pr.Repository.Name
+	if pull.BaseRepository != "" && !strings.EqualFold(pull.BaseRepository, fullName) {
+		return false
+	}
+	if pull.BaseRepositoryURL == "" {
+		return pull.BaseRepository != "" || pr.RepositoryID != 0 && pull.BaseRepositoryID == pr.RepositoryID
+	}
+	endpoint, err := url.Parse(pull.BaseRepositoryURL)
+	if err != nil || endpoint.Scheme != "https" || endpoint.User != nil {
+		return false
+	}
+	host, path := pr.Repository.hostname(), strings.TrimSuffix(endpoint.Path, "/")
+	return strings.EqualFold(endpoint.Host, "api."+host) && strings.EqualFold(path, "/repos/"+fullName) ||
+		strings.EqualFold(endpoint.Host, host) && strings.EqualFold(path, "/api/v3/repos/"+fullName)
 }
 
 type runResponse struct {
@@ -37,10 +91,9 @@ type runResponse struct {
 		FullName string `json:"full_name"`
 	} `json:"head_repository"`
 	PullRequests []struct {
-		Number int `json:"number"`
-		Head   struct {
-			SHA string `json:"sha"`
-		} `json:"head"`
+		Number int     `json:"number"`
+		Head   gitSide `json:"head"`
+		Base   gitSide `json:"base"`
 	} `json:"pull_requests"`
 }
 
@@ -123,6 +176,45 @@ func (c *Client) Run(ctx context.Context, repo Repository, runID int64) (Run, er
 	return item.run(), nil
 }
 
+type PendingDeployment struct {
+	Environment        string     `json:"environment"`
+	HasReviewers       bool       `json:"has_reviewers,omitempty"`
+	CanApprove         *bool      `json:"current_user_can_approve,omitempty"`
+	WaitTimerMinutes   int        `json:"wait_timer_minutes,omitempty"`
+	WaitTimerStartedAt *time.Time `json:"wait_timer_started_at,omitempty"`
+}
+
+// PendingDeployments reads the environments currently awaiting protection rules.
+func (c *Client) PendingDeployments(ctx context.Context, repo Repository, runID int64) ([]PendingDeployment, error) {
+	if runID <= 0 {
+		return nil, fmt.Errorf("a valid GitHub Actions run ID is required to read pending deployments")
+	}
+	var pending []struct {
+		Environment struct {
+			Name string
+		}
+		CanApprove         *bool `json:"current_user_can_approve"`
+		Reviewers          []struct{ Type string }
+		WaitTimer          int        `json:"wait_timer"`
+		WaitTimerStartedAt *time.Time `json:"wait_timer_started_at"`
+	}
+	endpoint := repo.endpoint("actions/runs/" + strconv.FormatInt(runID, 10) + "/pending_deployments")
+	if err := c.getJSON(ctx, repo, endpoint, &pending); err != nil {
+		return nil, err
+	}
+	var result []PendingDeployment
+	for _, item := range pending {
+		if item.Environment.Name == "" {
+			continue
+		}
+		result = append(result, PendingDeployment{
+			Environment: item.Environment.Name, HasReviewers: len(item.Reviewers) > 0,
+			CanApprove: item.CanApprove, WaitTimerMinutes: item.WaitTimer, WaitTimerStartedAt: item.WaitTimerStartedAt,
+		})
+	}
+	return result, nil
+}
+
 func (item runResponse) run() Run {
 	run := Run{
 		ID: item.ID, Path: item.Path, URL: item.URL, Event: item.Event,
@@ -130,13 +222,15 @@ func (item runResponse) run() Run {
 		HeadRepository: item.HeadRepository.FullName, HeadBranch: item.HeadBranch,
 	}
 	for _, pull := range item.PullRequests {
-		run.PullRequests = append(run.PullRequests, pull.Number)
-		if pull.Head.SHA != "" {
-			if run.PullRequestHeads == nil {
-				run.PullRequestHeads = make(map[int]string)
-			}
-			run.PullRequestHeads[pull.Number] = pull.Head.SHA
+		repo := pull.Base.Repo
+		name := repo.FullName
+		if name == "" && repo.Owner.Login != "" && repo.Name != "" {
+			name = repo.Owner.Login + "/" + repo.Name
 		}
+		run.PullRequests = append(run.PullRequests, RunPullRequest{
+			Number: pull.Number, HeadSHA: pull.Head.SHA, BaseRepository: name,
+			BaseRepositoryURL: repo.URL, BaseRepositoryID: repo.ID,
+		})
 	}
 	return run
 }

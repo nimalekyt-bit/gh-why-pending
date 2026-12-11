@@ -18,7 +18,7 @@ func missingWorkflowSource() *testSource {
 	}
 	source.catalog = map[string][]github.WorkflowFile{"merge": files, "default": files}
 	source.runs = []github.Run{{
-		ID: 123, Event: "pull_request", Path: files[0].Path, HeadSHA: "head", Status: "queued", PullRequests: []int{23},
+		ID: 123, Event: "pull_request", Path: files[0].Path, HeadSHA: "head", Status: "queued", PullRequests: []github.RunPullRequest{{Number: 23}},
 	}}
 	return source
 }
@@ -77,5 +77,30 @@ func TestPRReportLeavesWorkflowStateUnknownAfterLookupFailure(t *testing.T) {
 		len(report.Workflows[0].ObservedRuns) != 1 || len(report.Warnings) != 1 ||
 		!strings.Contains(report.Warnings[0], "Could not verify the current Actions state for .github/workflows/build.yml") {
 		t.Fatalf("report: %+v", report)
+	}
+}
+
+func TestFocusedWorkflowReportsActionsStateAlongsideTrigger(t *testing.T) {
+	source := sampleSource()
+	path := ".github/workflows/build.yml"
+	source.workflowStates = map[string]string{path: "disabled_manually"}
+	got := jsonReport(t, source, "23", "--workflow", path, "--event", "pull_request")
+	if got.WorkflowState != "disabled_manually" || got.Outcome != "trigger_would_skip" ||
+		len(got.Triggers) != 1 || !slices.Equal(source.workflowStateReads, []string{path}) {
+		t.Fatalf("focused report: %+v, state lookups: %v", got, source.workflowStateReads)
+	}
+	code, out, stderr := runTestCLI(t, source, "23", "--workflow", path, "--event", "pull_request")
+	if code != 0 || stderr != "" || !strings.Contains(out, "manually disabled") || !strings.Contains(out, "path") {
+		t.Fatalf("exit %d, text %q, stderr %q", code, out, stderr)
+	}
+}
+
+func TestFocusedWorkflowKeepsTriggerWhenActionsStateIsUnavailable(t *testing.T) {
+	source := sampleSource()
+	source.workflowStateErr = github.ErrNotFound
+	got := jsonReport(t, source, "23", "--workflow", "build.yml", "--event", "pull_request")
+	if got.WorkflowState != "" || got.Outcome != "trigger_would_skip" ||
+		len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "Could not verify the current Actions state") {
+		t.Fatalf("focused report: %+v", got)
 	}
 }

@@ -17,6 +17,11 @@ func (report report) write(out io.Writer) error {
 	} else {
 		fmt.Fprintln(&text, summary(report.Outcome))
 	}
+	if report.WorkflowState == "active" {
+		fmt.Fprintln(&text, "GitHub Actions currently reports this workflow as active.")
+	} else {
+		writeWorkflowState(&text, report.WorkflowState)
+	}
 
 	if len(report.ObservedRuns) > 0 {
 		fmt.Fprintln(&text, "\nObserved runs")
@@ -33,6 +38,7 @@ func (report report) write(out io.Writer) error {
 			if run.URL != "" {
 				fmt.Fprintf(&text, "    %s\n", oneLine(run.URL))
 			}
+			writePendingDeployments(&text, run.PendingDeployments, "    ")
 		}
 		if len(report.ObservedRuns) > displayedRuns {
 			fmt.Fprintf(&text, "  %d more in --json.\n", len(report.ObservedRuns)-displayedRuns)

@@ -47,7 +47,7 @@ func TestPRReportFindsMissingRequiredCheckWithoutWorkflow(t *testing.T) {
 	}
 	source.runs = []github.Run{{
 		ID: 123, Event: "pull_request", Path: ".github/workflows/ci.yml", HeadSHA: "head",
-		Status: "queued", PullRequests: []int{23}, URL: "https://github.com/octo/project/actions/runs/123",
+		Status: "queued", PullRequests: []github.RunPullRequest{{Number: 23}}, URL: "https://github.com/octo/project/actions/runs/123",
 	}}
 
 	report := jsonPRReport(t, source, "23")

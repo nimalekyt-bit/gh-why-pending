@@ -21,6 +21,7 @@ type prReport struct {
 	MergeSHA           string              `json:"merge_sha,omitempty"`
 	MergeState         string              `json:"merge_state,omitempty"`
 	CheckCommit        string              `json:"check_commit"`
+	Queue              *github.QueueStatus `json:"merge_queue,omitempty"`
 	Activity           string              `json:"activity"`
 	CheckFilter        string              `json:"check_filter,omitempty"`
 	Outcome            string              `json:"outcome"`
@@ -33,8 +34,10 @@ type prReport struct {
 
 type prCheck struct {
 	github.Check
-	Category string `json:"category"`
-	Detail   string `json:"detail,omitempty"`
+	Category string         `json:"category"`
+	Detail   string         `json:"detail,omitempty"`
+	Job      *jobNote       `json:"job,omitempty"`
+	Previous *previousCheck `json:"previous_success,omitempty"`
 }
 
 func diagnosePR(ctx context.Context, source githubSource, opts options) (prReport, error) {
@@ -46,6 +49,7 @@ func diagnosePR(ctx context.Context, source githubSource, opts options) (prRepor
 		Repository: pr.Repository.String(), PullRequest: pr.Number, URL: pr.URL,
 		State: pr.State, BaseBranch: pr.BaseRef, HeadSHA: pr.HeadSHA,
 		MergeSHA: snapshot.MergeSHA, MergeState: snapshot.MergeState, CheckCommit: snapshot.Commit,
+		Queue:    snapshot.Queue,
 		Activity: opts.activity, CheckFilter: opts.check, ChecksComplete: snapshot.Complete,
 		RequirementsLookup: "not_checked", Warnings: snapshot.Warnings,
 	}
@@ -61,10 +65,23 @@ func diagnosePR(ctx context.Context, source githubSource, opts options) (prRepor
 	}
 	report.Checks = reconcileChecks(snapshot, requirements, opts.check)
 	report.Outcome = checksOutcome(report)
+	report.addJobDetails(ctx, source, pr)
 	if pr.State == "open" {
 		// The check lookup has verified this test merge against the same PR.
 		pr.MergeSHA = snapshot.MergeSHA
-		report.addWorkflowDiagnostics(ctx, source, pr, opts)
+		model := triggerModel{source: source, pr: pr, opts: opts}
+		switch {
+		case snapshot.Commit == mergeGroup && snapshot.Queue != nil:
+			model.groupSHA = snapshot.Queue.HeadSHA
+			model.opts.event, model.opts.activity = mergeGroup, checksRequested
+			report.Activity = model.opts.activity
+		case snapshot.Queue != nil:
+			return report, nil
+		case opts.event == mergeGroup:
+			report.Warnings = append(report.Warnings, "GitHub did not supply an active merge group commit for this PR.")
+			return report, nil
+		}
+		report.addWorkflowDiagnostics(ctx, &model)
 	}
 	return report, nil
 }
@@ -121,7 +138,7 @@ func reconcileChecks(snapshot github.CheckSnapshot, requirements []github.Requir
 	}
 	if checkFilter != "" {
 		checks = slices.DeleteFunc(checks, func(check prCheck) bool {
-			return check.Name != checkFilter && (check.Workflow == "" || check.Workflow+" / "+check.Name != checkFilter)
+			return !matchesCheckName(check.Check, checkFilter)
 		})
 		if len(checks) == 0 {
 			checks = append(checks, unreportedCheck(checkFilter, snapshot.Complete))
@@ -195,22 +212,26 @@ func (report prReport) checkCounts() map[string]int {
 	return counts
 }
 
-func (report *prReport) addWorkflowDiagnostics(ctx context.Context, source githubSource, pr github.PullRequest, opts options) {
+func (report *prReport) addWorkflowDiagnostics(ctx context.Context, model *triggerModel) {
 	var missing []string
-	for _, check := range report.Checks {
+	var missingChecks []*prCheck
+	for i := range report.Checks {
+		check := &report.Checks[i]
 		if check.Category == "missing" && check.Kind != "commit_status" &&
 			(check.AppID == 0 || check.AppID == githubActionsApp) {
+			missingChecks = append(missingChecks, check)
 			missing = append(missing, check.Name)
 		}
 	}
 	if len(missing) == 0 && (len(report.Checks) > 0 || !report.ChecksComplete) {
 		return
 	}
-	if !strings.EqualFold(pr.Repository.Host, "github.com") {
+	if !strings.EqualFold(model.pr.Repository.Host, "github.com") {
 		report.Warnings = append(report.Warnings, "Workflow trigger modeling is available on GitHub.com.")
 		return
 	}
-	workflows, unmatched, warnings := discoverWorkflows(ctx, source, pr, opts, missing)
+	historicalPaths := report.addCheckHistory(ctx, model.source, model.pr, missingChecks)
+	workflows, unmatched, warnings := discoverWorkflows(ctx, model, missing, historicalPaths)
 	report.Workflows = workflows
 	report.Warnings = append(report.Warnings, warnings...)
 	for _, name := range unmatched {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -21,6 +22,41 @@ type Check struct {
 	Required bool   `json:"required"`
 }
 
+type JobRef struct {
+	Repository Repository
+	RunID      int64
+	JobID      int64
+}
+
+// An Actions job link identifies the exact job attempt. Check URLs from
+// external CI apps are left as links.
+func (check Check) ActionsJob(pr PullRequest) (JobRef, bool) {
+	if check.Kind != "check_run" || check.App != "github-actions" {
+		return JobRef{}, false
+	}
+	link, err := url.Parse(check.URL)
+	if err != nil || link.Scheme != "https" || link.User != nil || !strings.EqualFold(link.Host, pr.Repository.hostname()) {
+		return JobRef{}, false
+	}
+	parts := strings.Split(strings.Trim(link.Path, "/"), "/")
+	if len(parts) != 7 || parts[2] != "actions" || parts[3] != "runs" || parts[5] != "job" {
+		return JobRef{}, false
+	}
+	repo, err := parseRepository(parts[0]+"/"+parts[1], pr.Repository.hostname())
+	if err != nil {
+		return JobRef{}, false
+	}
+	if !strings.EqualFold(repo.String(), pr.Repository.String()) && !strings.EqualFold(repo.Owner+"/"+repo.Name, pr.HeadRepository) {
+		return JobRef{}, false
+	}
+	runID, runErr := strconv.ParseInt(parts[4], 10, 64)
+	jobID, jobErr := strconv.ParseInt(parts[6], 10, 64)
+	if runErr != nil || jobErr != nil || runID <= 0 || jobID <= 0 {
+		return JobRef{}, false
+	}
+	return JobRef{Repository: repo, RunID: runID, JobID: jobID}, true
+}
+
 type CheckSnapshot struct {
 	Checks     []Check
 	MergeSHA   string
@@ -28,15 +64,23 @@ type CheckSnapshot struct {
 	Commit     string
 	Complete   bool
 	Warnings   []string
+	Queue      *QueueStatus
+}
+
+type QueueStatus struct {
+	State    string `json:"state"`
+	Position int    `json:"position,omitempty"`
+	HeadSHA  string `json:"head_sha,omitempty"`
 }
 
 // Keep one paginated connection in each query. The test merge may report
 // checks that are absent on the head commit.
-const checkQuery = `
+const checkQueryTemplate = `
 query($owner: String!, $repo: String!, $number: Int!, $merge: Boolean!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       headRefOid baseRefName baseRefOid state mergeStateStatus
+      %s
       potentialMergeCommit { oid ...Evidence @include(if: $merge) }
       commits(last: 1) @skip(if: $merge) {
         nodes { commit { oid ...Evidence } }
@@ -44,6 +88,22 @@ query($owner: String!, $repo: String!, $number: Int!, $merge: Boolean!, $endCurs
     }
   }
 }
+`
+
+const queueMetadata = `isInMergeQueue mergeQueueEntry { state position headCommit { oid } }`
+
+const queueCheckQuery = `
+query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      headRefOid baseRefName baseRefOid state mergeStateStatus isInMergeQueue
+      mergeQueueEntry { state position headCommit { oid ...Evidence } }
+    }
+  }
+}
+` + checkEvidence
+
+const checkEvidence = `
 fragment Evidence on Commit {
   statusCheckRollup {
     contexts(first: 100, after: $endCursor) {
@@ -61,6 +121,14 @@ fragment Evidence on Commit {
     }
   }
 }`
+
+func checkQuery(repo Repository) string {
+	queueFields := ""
+	if repo.hostname() == defaultHost {
+		queueFields = queueMetadata
+	}
+	return fmt.Sprintf(checkQueryTemplate, queueFields) + checkEvidence
+}
 
 type checkNode struct {
 	Type       string `json:"__typename"`
@@ -90,20 +158,55 @@ type checkCommit struct {
 	}
 }
 
+type checkPull struct {
+	HeadRefOID           string
+	BaseRefName          string
+	BaseRefOID           string
+	State                string
+	MergeStateStatus     string
+	PotentialMergeCommit checkCommit
+	Commits              struct {
+		Nodes []struct{ Commit checkCommit }
+	}
+	IsInMergeQueue  bool
+	MergeQueueEntry *struct {
+		State      string
+		Position   int
+		HeadCommit checkCommit
+	}
+}
+
+func (current checkPull) matches(pr PullRequest) bool {
+	state := strings.ToLower(current.State)
+	if state == "merged" {
+		state = "closed" // REST uses closed for merged pull requests.
+	}
+	return current.HeadRefOID == pr.HeadSHA && current.BaseRefOID == pr.BaseSHA &&
+		current.BaseRefName == pr.BaseRef && state == pr.State
+}
+
+func (current checkPull) queue() *QueueStatus {
+	if current.MergeQueueEntry != nil {
+		entry := current.MergeQueueEntry
+		return &QueueStatus{State: strings.ToLower(entry.State), Position: entry.Position, HeadSHA: entry.HeadCommit.OID}
+	}
+	if current.IsInMergeQueue {
+		return &QueueStatus{State: "queued"}
+	}
+	return nil
+}
+
+func (queue *QueueStatus) sameGroup(other *QueueStatus) bool {
+	if queue == nil || other == nil {
+		return queue == other
+	}
+	return queue.HeadSHA == other.HeadSHA
+}
+
 type checkPage struct {
 	Data struct {
 		Repository struct {
-			PullRequest struct {
-				HeadRefOID           string
-				BaseRefName          string
-				BaseRefOID           string
-				State                string
-				MergeStateStatus     string
-				PotentialMergeCommit checkCommit
-				Commits              struct {
-					Nodes []struct{ Commit checkCommit }
-				}
-			}
+			PullRequest checkPull
 		}
 	}
 }
@@ -122,6 +225,24 @@ func (c *Client) Checks(ctx context.Context, pr PullRequest) (CheckSnapshot, err
 		head.MergeSHA = ""
 		return head, nil
 	}
+	if head.Queue != nil {
+		if head.Queue.HeadSHA == "" {
+			head.Complete = false
+			head.Warnings = append(head.Warnings, "GitHub has not supplied the merge queue commit. Showing the PR head checks.")
+			return head, nil
+		}
+		queue, err := c.readQueueChecks(ctx, pr, head.Queue)
+		if errors.Is(err, ErrPullRequestChanged) {
+			return CheckSnapshot{}, err
+		}
+		if err != nil {
+			head.Complete = false
+			head.Warnings = append(head.Warnings, fmt.Sprintf("Could not read merge queue checks. Showing the PR head checks. %v", err))
+			return head, nil
+		}
+		queue.MergeSHA = head.MergeSHA
+		return queue, nil
+	}
 	if head.MergeSHA == "" {
 		if pr.Mergeable == nil || *pr.Mergeable {
 			head.Complete = false
@@ -138,6 +259,9 @@ func (c *Client) Checks(ctx context.Context, pr PullRequest) (CheckSnapshot, err
 		head.Warnings = append(head.Warnings, fmt.Sprintf("Could not read checks on the test merge commit: %v", err))
 		return head, nil
 	}
+	if !head.Queue.sameGroup(merge.Queue) {
+		return CheckSnapshot{}, ErrPullRequestChanged
+	}
 	// GitHub uses the test merge commit's checks when it has any status.
 	// An unreadable entry still indicates that the merge reported a status.
 	if len(merge.Checks) > 0 || !merge.Complete {
@@ -148,7 +272,7 @@ func (c *Client) Checks(ctx context.Context, pr PullRequest) (CheckSnapshot, err
 }
 
 func (c *Client) readChecks(ctx context.Context, pr PullRequest, mergeSHA string) (CheckSnapshot, error) {
-	args := append(graphqlArgs(pr.Repository, checkQuery), "--paginate",
+	args := append(graphqlArgs(pr.Repository, checkQuery(pr.Repository)), "--paginate",
 		"-F", "number="+strconv.Itoa(pr.Number), "-F", "merge="+strconv.FormatBool(mergeSHA != ""))
 	output, err := c.execute(ctx, args...)
 	if err != nil {
@@ -159,21 +283,21 @@ func (c *Client) readChecks(ctx context.Context, pr PullRequest, mergeSHA string
 		return CheckSnapshot{}, err
 	}
 	first := pages[0].Data.Repository.PullRequest
-	snapshot := CheckSnapshot{MergeState: strings.ToLower(first.MergeStateStatus), MergeSHA: first.PotentialMergeCommit.OID, Commit: "head", Complete: true}
+	snapshot := CheckSnapshot{
+		MergeState: strings.ToLower(first.MergeStateStatus), MergeSHA: first.PotentialMergeCommit.OID,
+		Commit: "head", Complete: true, Queue: first.queue(),
+	}
 	if mergeSHA != "" {
 		snapshot.Commit = "merge"
 	}
 	for _, page := range pages {
 		current := page.Data.Repository.PullRequest
-		state := strings.ToLower(current.State)
-		if state == "merged" {
-			state = "closed" // REST uses closed for merged pull requests.
-		}
-		if current.HeadRefOID != pr.HeadSHA || current.BaseRefOID != pr.BaseSHA ||
-			current.BaseRefName != pr.BaseRef || state != pr.State ||
+		queue := current.queue()
+		if !current.matches(pr) || !snapshot.Queue.sameGroup(queue) ||
 			current.PotentialMergeCommit.OID != snapshot.MergeSHA {
 			return CheckSnapshot{}, ErrPullRequestChanged
 		}
+		snapshot.Queue = queue
 		commit := current.PotentialMergeCommit
 		if mergeSHA == "" {
 			if len(current.Commits.Nodes) != 1 || current.Commits.Nodes[0].Commit.OID != pr.HeadSHA {
@@ -183,19 +307,45 @@ func (c *Client) readChecks(ctx context.Context, pr PullRequest, mergeSHA string
 		} else if commit.OID != mergeSHA {
 			return CheckSnapshot{}, ErrPullRequestChanged
 		}
-		for _, node := range commit.StatusCheckRollup.Contexts.Nodes {
-			check := node.check()
-			if check.Name == "" {
-				snapshot.Complete = false
-				continue
-			}
-			snapshot.Checks = append(snapshot.Checks, check)
-		}
-	}
-	if !snapshot.Complete {
-		snapshot.Warnings = append(snapshot.Warnings, "GitHub returned check entries without a readable name.")
+		snapshot.appendChecks(commit)
 	}
 	return snapshot, nil
+}
+
+func (c *Client) readQueueChecks(ctx context.Context, pr PullRequest, expected *QueueStatus) (CheckSnapshot, error) {
+	args := append(graphqlArgs(pr.Repository, queueCheckQuery), "--paginate", "-F", "number="+strconv.Itoa(pr.Number))
+	output, err := c.execute(ctx, args...)
+	if err != nil {
+		return CheckSnapshot{}, err
+	}
+	pages, err := decodePages[checkPage](output, "merge queue checks")
+	if err != nil {
+		return CheckSnapshot{}, err
+	}
+	snapshot := CheckSnapshot{Commit: "merge_group", Complete: true}
+	for _, page := range pages {
+		current := page.Data.Repository.PullRequest
+		queue := current.queue()
+		if !current.matches(pr) || !expected.sameGroup(queue) || current.MergeQueueEntry == nil {
+			return CheckSnapshot{}, ErrPullRequestChanged
+		}
+		snapshot.Queue = queue
+		snapshot.MergeState = strings.ToLower(current.MergeStateStatus)
+		snapshot.appendChecks(current.MergeQueueEntry.HeadCommit)
+	}
+	return snapshot, nil
+}
+
+func (snapshot *CheckSnapshot) appendChecks(commit checkCommit) {
+	for _, node := range commit.StatusCheckRollup.Contexts.Nodes {
+		check := node.check()
+		if check.Name != "" {
+			snapshot.Checks = append(snapshot.Checks, check)
+		} else if snapshot.Complete {
+			snapshot.Complete = false
+			snapshot.Warnings = append(snapshot.Warnings, "GitHub returned check entries without a readable name.")
+		}
+	}
 }
 
 func (node checkNode) check() Check {

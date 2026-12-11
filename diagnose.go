@@ -16,30 +16,35 @@ type githubSource interface {
 	Workflow(context.Context, github.Repository, string, string) ([]byte, error)
 	Files(context.Context, github.PullRequest) (github.FileList, error)
 	Runs(context.Context, github.PullRequest) ([]github.Run, error)
+	Run(context.Context, github.Repository, int64) (github.Run, error)
 	TargetRuns(context.Context, github.PullRequest) ([]github.Run, error)
+	GroupRuns(context.Context, github.Repository, string) ([]github.Run, error)
 	DefaultBranch(context.Context, github.Repository) (string, error)
 	Jobs(context.Context, github.Repository, int64) ([]github.Job, error)
+	Job(context.Context, github.JobRef) (github.Job, error)
 	HeadCommitMessage(context.Context, github.PullRequest) (string, error)
 	Checks(context.Context, github.PullRequest) (github.CheckSnapshot, error)
+	CheckHistory(context.Context, github.PullRequest) ([]github.HistoricalCheck, error)
 	Requirements(context.Context, github.PullRequest) github.Requirements
 	Workflows(context.Context, github.Repository, string) ([]github.WorkflowFile, error)
 }
 
 type report struct {
-	Repository   string        `json:"repository"`
-	PullRequest  int           `json:"pull_request"`
-	URL          string        `json:"url"`
-	State        string        `json:"state"`
-	BaseBranch   string        `json:"base_branch"`
-	HeadSHA      string        `json:"head_sha"`
-	Workflow     string        `json:"workflow"`
-	Activity     string        `json:"activity"`
-	Outcome      string        `json:"outcome"`
-	RunLookup    string        `json:"run_lookup"`
-	ObservedRuns []observedRun `json:"observed_runs"`
-	Triggers     []trigger     `json:"triggers"`
-	Check        *checkResult  `json:"check,omitempty"`
-	Warnings     []string      `json:"warnings,omitempty"`
+	Queue        *github.QueueStatus `json:"merge_queue,omitempty"`
+	Repository   string              `json:"repository"`
+	PullRequest  int                 `json:"pull_request"`
+	URL          string              `json:"url"`
+	State        string              `json:"state"`
+	BaseBranch   string              `json:"base_branch"`
+	HeadSHA      string              `json:"head_sha"`
+	Workflow     string              `json:"workflow"`
+	Activity     string              `json:"activity"`
+	Outcome      string              `json:"outcome"`
+	RunLookup    string              `json:"run_lookup"`
+	ObservedRuns []observedRun       `json:"observed_runs"`
+	Triggers     []trigger           `json:"triggers"`
+	Check        *checkResult        `json:"check,omitempty"`
+	Warnings     []string            `json:"warnings,omitempty"`
 }
 
 type observedRun struct {
@@ -58,6 +63,10 @@ type trigger struct {
 	Next string `json:"next,omitempty"`
 }
 
+func (run observedRun) confirmed() bool {
+	return run.Association == pullRequest || run.Association == mergeGroup
+}
+
 type checkResult struct {
 	Name       string   `json:"name"`
 	RunID      int64    `json:"run_id,omitempty"`
@@ -67,14 +76,24 @@ type checkResult struct {
 	Status     string   `json:"status,omitempty"`
 	Conclusion string   `json:"conclusion,omitempty"`
 	URL        string   `json:"url,omitempty"`
+	Job        *jobNote `json:"job,omitempty"`
 }
 
 func diagnose(ctx context.Context, source githubSource, opts options) (report, error) {
-	pr, err := source.PullRequest(ctx, opts.pr, opts.repo)
+	var pr github.PullRequest
+	var snapshot github.CheckSnapshot
+	var err error
+	if opts.event == mergeGroup {
+		pr, snapshot, err = readPRChecks(ctx, source, opts)
+	} else {
+		pr, err = source.PullRequest(ctx, opts.pr, opts.repo)
+	}
 	if err != nil {
 		return report{}, err
 	}
 	result := report{
+		Queue:        snapshot.Queue,
+		Warnings:     snapshot.Warnings,
 		Repository:   pr.Repository.String(),
 		PullRequest:  pr.Number,
 		URL:          pr.URL,
@@ -87,17 +106,25 @@ func diagnose(ctx context.Context, source githubSource, opts options) (report, e
 		Triggers:     []trigger{},
 	}
 
-	runs, lookup, warnings := readRuns(ctx, source, pr, opts.event)
-	result.RunLookup, result.Warnings = lookup, warnings
-	result.ObservedRuns = associateRuns(pr, opts, runs)
+	model := triggerModel{source: source, pr: pr, opts: opts}
+	if snapshot.Commit == mergeGroup && snapshot.Queue != nil {
+		model.groupSHA = snapshot.Queue.HeadSHA
+	}
+	runs, lookup, warnings := readRuns(ctx, source, pr, opts.event, model.groupSHA)
+	result.RunLookup = lookup
+	result.Warnings = append(result.Warnings, warnings...)
+	result.ObservedRuns = associateRuns(pr, opts, runs, model.groupSHA)
 	if opts.check != "" {
 		result.Check = checkJobs(ctx, source, pr.Repository, result.ObservedRuns, opts.check)
 	}
 
 	if pr.State != "open" {
-		result.Warnings = append(result.Warnings, "Trigger modeling uses an open PR's current test merge commit. This PR is closed.")
+		if opts.event == mergeGroup {
+			result.Warnings = append(result.Warnings, "Merge group modeling uses the current queue entry of an open PR.")
+		} else {
+			result.Warnings = append(result.Warnings, "Trigger modeling uses an open PR's current test merge commit. This PR is closed.")
+		}
 	} else {
-		model := triggerModel{source: source, pr: pr, opts: opts}
 		for _, event := range eventsToModel(opts.event) {
 			result.Triggers = append(result.Triggers, model.evaluate(ctx, event))
 		}
@@ -107,7 +134,17 @@ func diagnose(ctx context.Context, source githubSource, opts options) (report, e
 	return result, nil
 }
 
-func readRuns(ctx context.Context, source githubSource, pr github.PullRequest, event string) ([]github.Run, string, []string) {
+func readRuns(ctx context.Context, source githubSource, pr github.PullRequest, event, groupSHA string) ([]github.Run, string, []string) {
+	if event == mergeGroup {
+		if groupSHA == "" {
+			return nil, "unavailable", nil
+		}
+		runs, err := source.GroupRuns(ctx, pr.Repository, groupSHA)
+		if err != nil {
+			return nil, "unavailable", []string{fmt.Sprintf("Could not read workflow runs for the merge group: %v", err)}
+		}
+		return runs, "complete", nil
+	}
 	runs, headErr := source.Runs(ctx, pr)
 	lookup := "complete"
 	var warnings []string
@@ -135,7 +172,7 @@ func eventsToModel(event string) []string {
 	return []string{event}
 }
 
-func associateRuns(pr github.PullRequest, opts options, runs []github.Run) []observedRun {
+func associateRuns(pr github.PullRequest, opts options, runs []github.Run, groupSHA string) []observedRun {
 	slices.SortStableFunc(runs, func(left, right github.Run) int {
 		if order := right.CreatedAt.Compare(left.CreatedAt); order != 0 {
 			return order
@@ -152,6 +189,11 @@ func associateRuns(pr github.PullRequest, opts options, runs []github.Run) []obs
 		}
 		var association string
 		switch {
+		case run.Event == mergeGroup:
+			if groupSHA == "" || run.HeadSHA != groupSHA {
+				continue
+			}
+			association = mergeGroup
 		case slices.Contains(run.PullRequests, pr.Number):
 			headSHA := run.PullRequestHeads[pr.Number]
 			if headSHA == "" {
@@ -160,7 +202,7 @@ func associateRuns(pr github.PullRequest, opts options, runs []github.Run) []obs
 			if headSHA != pr.HeadSHA {
 				continue
 			}
-			association = "pull_request"
+			association = pullRequest
 		case len(run.PullRequests) == 0 && run.HeadSHA == pr.HeadSHA && run.HeadBranch == pr.HeadRef &&
 			run.HeadRepository != "" && strings.EqualFold(run.HeadRepository, pr.HeadRepository):
 			association = "same_head"
@@ -172,7 +214,7 @@ func associateRuns(pr github.PullRequest, opts options, runs []github.Run) []obs
 			URL: run.URL, Association: association,
 		}
 		if index, duplicate := positions[run.ID]; duplicate {
-			if observed[index].Association == "same_head" && association == "pull_request" {
+			if observed[index].Association == "same_head" && match.confirmed() {
 				observed[index] = match
 			}
 			continue
@@ -184,8 +226,8 @@ func associateRuns(pr github.PullRequest, opts options, runs []github.Run) []obs
 }
 
 func checkJobs(ctx context.Context, source githubSource, repository github.Repository, runs []observedRun, name string) *checkResult {
-	result := &checkResult{Name: name, State: "unavailable", Detail: "Job lookup needs a confirmed run for this PR."}
-	index := slices.IndexFunc(runs, func(run observedRun) bool { return run.Association == "pull_request" })
+	result := &checkResult{Name: name, State: "unavailable", Detail: "Job lookup needs a confirmed run."}
+	index := slices.IndexFunc(runs, observedRun.confirmed)
 	if index == -1 {
 		return result
 	}
@@ -202,6 +244,9 @@ func checkJobs(ctx context.Context, source githubSource, repository github.Repos
 			result.State = "reported"
 			result.Detail = "This job name appears in the latest confirmed run."
 			result.Status, result.Conclusion, result.URL = job.Status, job.Conclusion, job.URL
+			if checkCategory(job.Conclusion) == "fail" {
+				result.Job = describeJob(job)
+			}
 		}
 	}
 	slices.Sort(result.JobNames)
@@ -221,7 +266,7 @@ func checkJobs(ctx context.Context, source githubSource, repository github.Repos
 
 func outcome(result report) string {
 	for _, run := range result.ObservedRuns {
-		if run.Association == "pull_request" {
+		if run.confirmed() {
 			return "run_observed"
 		}
 	}

@@ -13,6 +13,8 @@ import (
 )
 
 type testSource struct {
+	groupRuns    []github.Run
+	groupSHA     string
 	pr           github.PullRequest
 	nextPR       *github.PullRequest
 	prErr        error
@@ -26,10 +28,13 @@ type testSource struct {
 	files        github.FileList
 	fileReads    int
 	runs         []github.Run
+	runRecords   map[int64]github.Run
 	runsErr      error
 	targetRuns   []github.Run
 	targetErr    error
 	jobs         []github.Job
+	jobRecords   map[github.JobRef]github.Job
+	checkHistory []github.HistoricalCheck
 	jobRun       int64
 	message      string
 	commitReads  int
@@ -77,8 +82,21 @@ func (s *testSource) Runs(context.Context, github.PullRequest) ([]github.Run, er
 	return s.runs, s.runsErr
 }
 
+func (s *testSource) Run(_ context.Context, _ github.Repository, id int64) (github.Run, error) {
+	run, ok := s.runRecords[id]
+	if !ok {
+		return github.Run{}, errors.New("run unavailable")
+	}
+	return run, nil
+}
+
 func (s *testSource) TargetRuns(context.Context, github.PullRequest) ([]github.Run, error) {
 	return s.targetRuns, s.targetErr
+}
+
+func (s *testSource) GroupRuns(_ context.Context, _ github.Repository, sha string) ([]github.Run, error) {
+	s.groupSHA = sha
+	return s.groupRuns, nil
 }
 
 func (s *testSource) DefaultBranch(context.Context, github.Repository) (string, error) {
@@ -88,6 +106,14 @@ func (s *testSource) DefaultBranch(context.Context, github.Repository) (string, 
 func (s *testSource) Jobs(_ context.Context, _ github.Repository, id int64) ([]github.Job, error) {
 	s.jobRun = id
 	return s.jobs, nil
+}
+
+func (s *testSource) Job(_ context.Context, ref github.JobRef) (github.Job, error) {
+	job, ok := s.jobRecords[ref]
+	if !ok {
+		return github.Job{}, errors.New("job details unavailable")
+	}
+	return job, nil
 }
 
 func (s *testSource) HeadCommitMessage(context.Context, github.PullRequest) (string, error) {
@@ -106,6 +132,10 @@ func (s *testSource) Checks(context.Context, github.PullRequest) (github.CheckSn
 
 func (s *testSource) Requirements(context.Context, github.PullRequest) github.Requirements {
 	return s.required
+}
+
+func (s *testSource) CheckHistory(context.Context, github.PullRequest) ([]github.HistoricalCheck, error) {
+	return s.checkHistory, nil
 }
 
 func (s *testSource) Workflows(_ context.Context, _ github.Repository, sha string) ([]github.WorkflowFile, error) {

@@ -73,8 +73,14 @@ gh why-pending https://github.com/OWNER/REPO/pull/123
 # Look up a check by its name in GitHub
 gh why-pending 123 -R OWNER/REPO --check "unit tests"
 
+# See the failed step in a GitHub Actions check
+gh why-pending 15293 -R cli/cli --check "integration-tests (windows-latest)"
+
 # Inspect one workflow and evaluate the activity that opened the PR
 gh why-pending 123 -R OWNER/REPO -w ci.yml --event pull_request --activity opened
+
+# Inspect a workflow on the active merge group
+gh why-pending 123 -R OWNER/REPO -w ci.yml --event merge_group
 
 # Find an exact job name in the latest confirmed run of one workflow
 gh why-pending -w ci.yml --check "unit tests"
@@ -87,19 +93,24 @@ gh why-pending --json > why-pending.json
 
 | What you're looking for | What the report shows |
 | --- | --- |
-| **Which checks need attention** | GitHub check runs and commit statuses, including external CI, with their state and links. Checks come from the test merge commit when it reports statuses and from the head commit otherwise. |
+| **Which checks need attention** | GitHub check runs and commit statuses, including external CI, with their state and links. The report uses the active merge group when available, the test merge commit when it reports statuses, or the PR head. |
+| **Where an Actions job failed** | The run attempt, the first failed step that GitHub reported, and a link to the job. |
 | **Which required checks are missing** | The extension checks the reported names and app sources against classic branch protection and active rulesets. It marks incomplete check data and uncertain app matches. |
-| **Why a workflow would skip the PR** | The extension looks for workflow jobs with matching names when a check is missing. It shows trigger decisions with YAML lines for activity, target-branch, and changed-path filters, and checks merge conflicts and commit skip instructions. |
+| **Where a missing check passed before** | A matching successful Actions job from recent commits can identify the workflow that published the old check name. The report shows the earlier commit, workflow path, and job link when available. |
+| **Why a workflow would skip the PR** | The extension looks for workflow jobs with matching names and shows trigger decisions with YAML lines for activity, target-branch, and changed-path filters. For `pull_request` it also checks merge conflicts and commit skip instructions. |
+| **What the merge queue is waiting for** | Queue position and state, the active group commit, and the checks reported on that commit. For a missing check, the extension can flag a workflow without the `merge_group` trigger. |
 | **Whether an Actions run exists** | Matching workflows and workflows selected with `--workflow` show run status and links. A same-head run with an unconfirmed PR association is marked as a candidate. |
 
-Trigger modeling defaults to `synchronize` and evaluates the current revisions of an open PR on GitHub.com. It reads `pull_request` YAML from the PR's test merge commit and `pull_request_target` YAML from a pinned revision of the default branch. Job names inferred from matrices and reusable workflows are hints. Ruleset and check data on GitHub Enterprise Server depend on the server version and account permissions.
+Trigger modeling evaluates the current revisions of an open PR on GitHub.com. It reads `pull_request` YAML from the PR's test merge commit and `pull_request_target` YAML from a pinned revision of the default branch, with `synchronize` as the default activity. The overview uses `merge_group` and `checks_requested` for an active merge group. You can choose a specific event with `--workflow` and `--event`.
+
+For missing checks, history searches up to five earlier commits in the PR and five commits from the base branch, with up to 100 check entries per commit. Job names inferred from matrices and reusable workflows are hints. Ruleset and check data on GitHub Enterprise Server depend on the server version and account permissions.
 
 <details>
 <summary>Scope, JSON fields, and exit codes</summary>
 
-The extension uses your existing `gh` authentication for read-only requests. The report identifies the commit it checked and marks incomplete check or rule data. Actions settings, fork approvals, merge-queue checks, job-level expressions, and historical event payloads can also affect a required check. The trigger model reports uncertainty for incomplete diffs, ambiguous renames, and unavailable workflow revisions.
+The extension uses your existing `gh` authentication for read-only requests. The report identifies the commit it checked and marks incomplete check or rule data. Actions settings, fork approvals, job-level expressions, and historical event payloads can also affect a required check. The trigger model reports uncertainty for incomplete diffs, ambiguous renames, and unavailable workflow revisions.
 
-Without `--workflow`, `--json` includes `outcome`, `check_commit`, `checks_complete`, `requirements_lookup`, `checks`, optional workflow diagnoses, and warnings. Each check includes its state, category, and whether it is known to be required. With `--workflow`, the report includes `observed_runs`, `triggers`, and optional job details.
+Without `--workflow`, `--json` includes `outcome`, `check_commit`, `checks_complete`, `requirements_lookup`, `checks`, optional workflow diagnoses, and warnings. Check entries can include `job.first_failed_step` and `previous_success`. An active queue appears under `merge_queue`. With `--workflow`, the report includes `observed_runs`, `triggers`, and optional job details.
 
 Exit code `0` means the command produced a report, including an inconclusive report. Exit code `1` means it could not produce a report. Exit code `2` indicates invalid usage.
 

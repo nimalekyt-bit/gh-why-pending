@@ -14,7 +14,8 @@ func checkTestPR() PullRequest {
 }
 
 func checkArguments(merge bool) []string {
-	return append(graphqlArgs(checkTestPR().Repository, checkQuery), "--paginate",
+	repo := checkTestPR().Repository
+	return append(graphqlArgs(repo, checkQuery(repo)), "--paginate",
 		"-F", "number=23", "-F", fmt.Sprintf("merge=%v", merge))
 }
 

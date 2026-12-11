@@ -22,6 +22,8 @@ var version = "dev"
 const (
 	pullRequest       = "pull_request"
 	pullRequestTarget = "pull_request_target"
+	mergeGroup        = "merge_group"
+	checksRequested   = "checks_requested"
 	workflowDirectory = ".github/workflows/"
 )
 
@@ -95,8 +97,8 @@ func parseOptions(args []string) (options, *pflag.FlagSet, error) {
 	flags.SortFlags = false
 	flags.StringVarP(&opts.workflow, "workflow", "w", "", "Focus on a workflow filename or .github/workflows/ path")
 	flags.StringVarP(&opts.repo, "repo", "R", "", "GitHub repository in [HOST/]OWNER/REPO format")
-	flags.StringVar(&opts.event, "event", "auto", "Event to model: auto, pull_request, or pull_request_target")
-	flags.StringVar(&opts.activity, "activity", "synchronize", "Pull request activity to model")
+	flags.StringVar(&opts.event, "event", "auto", "Event to model: auto, pull_request, pull_request_target, or merge_group")
+	flags.StringVar(&opts.activity, "activity", "synchronize", "Activity to model (checks_requested by default for merge_group)")
 	flags.StringVar(&opts.check, "check", "", "Focus on a check name, or an exact job name with --workflow")
 	flags.BoolVar(&opts.json, "json", false, "Print a JSON report")
 	flags.BoolVar(&opts.version, "version", false, "Print the version")
@@ -120,8 +122,11 @@ func parseOptions(args []string) (options, *pflag.FlagSet, error) {
 			return opts, flags, err
 		}
 	}
-	if opts.event != "auto" && opts.event != pullRequest && opts.event != pullRequestTarget {
-		return opts, flags, fmt.Errorf("--event must be auto, pull_request, or pull_request_target")
+	if opts.event != "auto" && opts.event != pullRequest && opts.event != pullRequestTarget && opts.event != mergeGroup {
+		return opts, flags, fmt.Errorf("--event must be auto, pull_request, pull_request_target, or merge_group")
+	}
+	if opts.event == mergeGroup && !flags.Changed("activity") {
+		opts.activity = checksRequested
 	}
 	if !activityName.MatchString(opts.activity) {
 		return opts, flags, fmt.Errorf("--activity must be a GitHub pull request activity such as opened or synchronize")

@@ -11,15 +11,23 @@ func (report report) write(out io.Writer) error {
 	var text strings.Builder
 	fmt.Fprintf(&text, "%s#%d  %s\n", oneLine(report.Repository), report.PullRequest, oneLine(report.Workflow))
 	fmt.Fprintf(&text, "Base %s | head %s\n", oneLine(report.BaseBranch), shortSHA(report.HeadSHA))
-	fmt.Fprintln(&text, summary(report.Outcome))
+	writeQueue(&text, report.Queue)
+	if report.Outcome == "run_observed" && report.Queue != nil {
+		fmt.Fprintln(&text, "GitHub recorded a run for this workflow and merge group commit.")
+	} else {
+		fmt.Fprintln(&text, summary(report.Outcome))
+	}
 
 	if len(report.ObservedRuns) > 0 {
 		fmt.Fprintln(&text, "\nObserved runs")
 		const displayedRuns = 5
 		for _, run := range report.ObservedRuns[:min(len(report.ObservedRuns), displayedRuns)] {
 			association := "PR confirmed"
-			if run.Association == "same_head" {
+			switch run.Association {
+			case "same_head":
 				association = "same head only"
+			case mergeGroup:
+				association = "merge group confirmed"
 			}
 			fmt.Fprintf(&text, "  %s %s (%s)\n", oneLine(run.Event), runState(run.Status, run.Conclusion), association)
 			if run.URL != "" {
@@ -30,7 +38,11 @@ func (report report) write(out io.Writer) error {
 			fmt.Fprintf(&text, "  %d more in --json.\n", len(report.ObservedRuns)-displayedRuns)
 		}
 	} else if report.RunLookup == "complete" && report.State == "open" {
-		fmt.Fprintln(&text, "GitHub returned zero matching PR-event runs for this workflow and head.")
+		if report.Queue != nil {
+			fmt.Fprintln(&text, "GitHub returned zero matching merge group runs for this workflow and commit.")
+		} else {
+			fmt.Fprintln(&text, "GitHub returned zero matching PR-event runs for this workflow and head.")
+		}
 	}
 
 	if len(report.Triggers) > 0 {
@@ -45,6 +57,7 @@ func (report report) write(out io.Writer) error {
 		if check.Status != "" {
 			fmt.Fprintf(&text, "  %s\n", runState(check.Status, check.Conclusion))
 		}
+		writeJobNote(&text, check.Job, "  ")
 		if check.URL != "" {
 			fmt.Fprintf(&text, "  %s\n", oneLine(check.URL))
 		}

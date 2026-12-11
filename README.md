@@ -1,42 +1,68 @@
-# gh-why-pending
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme-hero-dark.png">
+    <img src="./assets/readme-hero-light.png" alt="gh why-pending — Find the rule behind a missing PR check." width="1440">
+  </picture>
+</p>
 
-Explain GitHub Actions **“Expected — Waiting for status to be reported”** on a pull request. Get the workflow line that filtered out your PR, or see what run and job names GitHub actually reported.
+<p align="center">
+  Diagnose GitHub Actions <strong>“Expected — Waiting for status to be reported”</strong> on a pull request.
+</p>
+
+<p align="center">
+  <a href="https://github.com/nimalekyt-bit/gh-why-pending/releases/latest"><img src="https://img.shields.io/github/v/release/nimalekyt-bit/gh-why-pending?style=flat-square&amp;color=157D69" alt="Latest release"></a>
+  <a href="https://github.com/nimalekyt-bit/gh-why-pending/actions/workflows/ci.yml"><img src="https://github.com/nimalekyt-bit/gh-why-pending/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-496074?style=flat-square" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> · <a href="#demo">Demo</a> · <a href="#usage">Usage</a> · <a href="#how-it-works">How it works</a>
+</p>
 
 ## Install
 
-Use the [GitHub CLI](https://cli.github.com/) with an active `gh auth login`. Prebuilt releases support Linux, macOS, and Windows on x86-64 and ARM64.
+Sign in to the [GitHub CLI](https://cli.github.com/) with `gh auth login`. Prebuilt releases cover Linux, macOS, and Windows on x86-64 and ARM64.
 
 ```sh
 gh extension install nimalekyt-bit/gh-why-pending
-gh why-pending --version
 ```
 
-## Diagnose a pull request
+Then run it with a PR number and workflow filename.
 
 ```sh
 gh why-pending 123 --workflow ci.yml
 ```
 
-The number resolves against your current repository. Omit it to use the PR for the current branch, or pass a PR URL to run from any directory. If GitHub shows a check name and you need its workflow filename, use `gh workflow list --json name,path`.
+## Demo
 
-In a monorepo, a change under `docs/` can leave a required API check pending when the whole workflow is filtered to `packages/api/**`. The report points to that filter and explains how to keep the required check reporting.
+![A terminal report for cli/cli PR 15293 points to the paths filter at lint.yml line 16. The changed file did not match the filter, and GitHub returned no matching PR-event run.](./assets/readme-demo.png)
+
+This capture shows why `lint.yml` would skip a PR that changed a different workflow file. The report gives the exact line to inspect and a next step if the check is required. [Public PR used in the demo](https://github.com/cli/cli/pull/15293)
+
+<details>
+<summary>Copy the command and view the text output</summary>
+
+```sh
+gh why-pending 15293 -R cli/cli -w lint.yml --event pull_request
+```
 
 ```text
-octo/project#123  .github/workflows/ci.yml
-Base main | head 53cb6600a625
+cli/cli#15293  .github/workflows/lint.yml
+Base trunk | head b0c7667e97d8
 The current trigger model would skip this activity.
 GitHub returned zero matching PR-event runs for this workflow and head.
 
 Current trigger model for synchronize
   pull_request — skipped
-    .github/workflows/ci.yml:7  None of the changed files match on.pull_request.paths ("packages/api/**"). The PR changes "docs/install.md".
+    .github/workflows/lint.yml:16  None of the changed files match on.pull_request.paths ("**.go", "go.mod", "go.sum", ".github/golangci-lint-version", 4 more). The PR changes ".github/workflows/record-bug-fixer-outcomes.yml".
     Next: For a required check, let its workflow start for every PR that needs the check. Put optional work behind job-level conditions.
-  pull_request_target — not configured
-    .github/workflows/ci.yml:3  The workflow has no on.pull_request_target trigger.
-    Next: Check which event is meant to report the required check on this PR.
 ```
 
-### More examples
+</details>
+
+## Usage
+
+A PR number resolves against the current repository. Omit it to use the PR for the current branch, or pass a URL to run from any directory. Find the workflow filename with `gh workflow list --json name,path`.
 
 ```sh
 # Diagnose a PR from outside its checkout
@@ -45,22 +71,31 @@ gh why-pending https://github.com/OWNER/REPO/pull/123 --workflow ci.yml
 # Evaluate the activity that opened the PR
 gh why-pending 123 -R OWNER/REPO -w ci.yml --event pull_request --activity opened
 
-# Compare GitHub's displayed required check with the jobs in the latest confirmed run
+# Look for an exact job name in the latest confirmed run
 gh why-pending -w ci.yml --check "unit tests"
 
-# Save the run evidence, trigger decisions, and workflow revisions
+# Export the report for a script
 gh why-pending -w ci.yml --json > why-pending.json
 ```
 
-## How to read the report
+## How it works
 
-- **Observed runs** come from GitHub for the selected workflow and PR head. A run matched to the same head, branch, and fork without a PR number is shown as an unconfirmed candidate.
-- **Current trigger model** evaluates the requested activity, which defaults to `synchronize`. It checks `types`, target-branch filters, changed-path filters, merge conflicts, and GitHub's documented commit skip instructions. It reads `pull_request` workflow YAML from the PR test merge commit and `pull_request_target` YAML from a pinned revision of the repository's default branch.
-- **Job lookup** compares the supplied name with actual Actions job names. It can highlight a renamed job in a completed run. Compare it with the required check in branch protection or rulesets.
+| What you're looking for | What the report shows |
+| --- | --- |
+| **Why a workflow would skip the PR** | The trigger decision, with a YAML line for activity, target-branch, and changed-path filters. The model also checks merge conflicts and documented commit skip instructions. |
+| **Whether GitHub recorded a run** | GitHub's reported run status and link for the PR head. A same-head run without a confirmed PR association is marked as a candidate. |
+| **Whether a job name appears** | With `--check`, the exact job name in the latest confirmed run. A completed run with a different job name can point to a stale required-check setting. |
 
-Trigger modeling uses an open PR's current revisions and follows GitHub.com behavior. With a GitHub Enterprise Server host, the report provides run and job evidence. Actions settings, fork approvals, merge-queue triggers, job-level expressions, external commit statuses, and historic event payloads can also affect whether a required check appears. The workflow model reports uncertainty for issues such as incomplete diffs, ambiguous renames, or unavailable revisions. The extension uses your existing `gh` authentication and makes read-only requests to GitHub.
+The trigger model defaults to `synchronize` and evaluates the current revisions of an open PR on GitHub.com. It reads `pull_request` YAML from the PR's test merge commit and `pull_request_target` YAML from a pinned revision of the default branch. GitHub Enterprise Server hosts return run and job evidence.
 
-For scripts, `--json` provides `outcome`, `observed_runs`, `triggers` with reason codes and line numbers, warnings, and optional job details. Exit code `0` means a report was produced, including skip and inconclusive reports. Exit code `1` means a report could not be produced, and `2` indicates invalid usage.
+<details>
+<summary>Scope, JSON fields, and exit codes</summary>
+
+The extension uses your existing `gh` authentication for read-only requests. Actions settings, fork approvals, merge-queue triggers, job-level expressions, external commit statuses, and historical event payloads can also affect a required check. The model reports uncertainty for incomplete diffs, ambiguous renames, and unavailable workflow revisions.
+
+`--json` includes `outcome`, `observed_runs`, `triggers` with reason codes and line numbers, warnings, and optional job details. Exit code `0` means the command produced a report, including an inconclusive report. Exit code `1` means it could not produce a report. Exit code `2` indicates invalid usage.
+
+</details>
 
 [GitHub's troubleshooting guide for required status checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
 
@@ -74,4 +109,4 @@ go vet ./...
 go run . --help
 ```
 
-Submit a minimal trigger example and the relevant source line when reporting a filter mismatch. Omit private paths and repository details from public issues.
+Include a minimal trigger example and the relevant YAML line when reporting a filter mismatch. Use a public example or redact private paths and repository details.

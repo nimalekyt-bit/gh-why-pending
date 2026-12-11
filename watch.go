@@ -47,6 +47,8 @@ func watchPR(ctx context.Context, source githubSource, opts options, out, stderr
 					return blocker.Code == "required_check_failed" || blocker.Code == "required_check_missing"
 				}) {
 					report.explain(poll, source, pr, opts)
+				} else {
+					report.explainReviews(poll, source, pr)
 				}
 				if ctx.Err() != nil {
 					cancel()

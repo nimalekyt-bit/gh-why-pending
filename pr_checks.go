@@ -82,6 +82,7 @@ func observePR(ctx context.Context, source githubSource, opts options) (github.P
 }
 
 func (report *prReport) explain(ctx context.Context, source githubSource, pr github.PullRequest, opts options) {
+	report.explainReviews(ctx, source, pr)
 	report.addJobDetails(ctx, source, pr)
 	report.explainWorkflows(ctx, source, pr, opts)
 	report.addBlockerHints()

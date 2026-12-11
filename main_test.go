@@ -25,6 +25,9 @@ type testSource struct {
 	snapshot     github.CheckSnapshot
 	checkErrors  []error
 	required     github.Requirements
+	reviews      *github.ReviewDetails
+	reviewErr    error
+	reviewReads  int
 	files        github.FileList
 	fileReads    int
 	runs         []github.Run
@@ -38,6 +41,10 @@ type testSource struct {
 	jobRun       int64
 	message      string
 	commitReads  int
+
+	workflowStates     map[string]string
+	workflowStateErr   error
+	workflowStateReads []string
 }
 
 func sampleSource() *testSource {
@@ -71,6 +78,17 @@ func (s *testSource) Workflow(_ context.Context, _ github.Repository, _, sha str
 		return nil, github.ErrNotFound
 	}
 	return []byte(data), nil
+}
+
+func (s *testSource) WorkflowState(_ context.Context, _ github.Repository, path string) (string, error) {
+	s.workflowStateReads = append(s.workflowStateReads, path)
+	if state, ok := s.workflowStates[path]; ok {
+		return state, nil
+	}
+	if s.workflowStateErr != nil {
+		return "", s.workflowStateErr
+	}
+	return "active", nil
 }
 
 func (s *testSource) Files(context.Context, github.PullRequest) (github.FileList, error) {
@@ -132,6 +150,14 @@ func (s *testSource) Checks(context.Context, github.PullRequest) (github.CheckSn
 
 func (s *testSource) Requirements(context.Context, github.PullRequest) github.Requirements {
 	return s.required
+}
+
+func (s *testSource) Reviews(context.Context, github.PullRequest, string) (github.ReviewDetails, error) {
+	s.reviewReads++
+	if s.reviews == nil {
+		return github.ReviewDetails{Complete: true}, s.reviewErr
+	}
+	return *s.reviews, s.reviewErr
 }
 
 func (s *testSource) CheckHistory(context.Context, github.PullRequest) ([]github.HistoricalCheck, error) {

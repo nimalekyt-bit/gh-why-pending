@@ -14,6 +14,7 @@ import (
 type githubSource interface {
 	PullRequest(context.Context, string, string) (github.PullRequest, error)
 	Workflow(context.Context, github.Repository, string, string) ([]byte, error)
+	WorkflowState(context.Context, github.Repository, string) (string, error)
 	Files(context.Context, github.PullRequest) (github.FileList, error)
 	Runs(context.Context, github.PullRequest) ([]github.Run, error)
 	Run(context.Context, github.Repository, int64) (github.Run, error)
@@ -24,6 +25,7 @@ type githubSource interface {
 	Job(context.Context, github.JobRef) (github.Job, error)
 	HeadCommitMessage(context.Context, github.PullRequest) (string, error)
 	Checks(context.Context, github.PullRequest) (github.CheckSnapshot, error)
+	Reviews(context.Context, github.PullRequest, string) (github.ReviewDetails, error)
 	CheckHistory(context.Context, github.PullRequest) ([]github.HistoricalCheck, error)
 	Requirements(context.Context, github.PullRequest) github.Requirements
 	Workflows(context.Context, github.Repository, string) ([]github.WorkflowFile, error)

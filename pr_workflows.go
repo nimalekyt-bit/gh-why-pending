@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/nimalekyt-bit/gh-why-pending/internal/github"
 	"github.com/nimalekyt-bit/gh-why-pending/internal/workflow"
@@ -14,6 +15,7 @@ const githubActionsApp = 15368 // GitHub.com Actions integration ID
 
 type workflowDiagnosis struct {
 	Path          string        `json:"path"`
+	WorkflowState string        `json:"workflow_state,omitempty"`
 	CheckNames    []string      `json:"check_names,omitempty"`
 	PreviousNames []string      `json:"previous_check_names,omitempty"`
 	Triggers      []trigger     `json:"triggers"`
@@ -82,6 +84,18 @@ func discoverWorkflows(ctx context.Context, model *triggerModel, names []string,
 
 	var unmatched []string
 	for _, name := range names {
+		if path := history[name]; path != "" {
+			candidate := candidates[path]
+			if candidate == nil {
+				candidate = &workflowDiagnosis{Path: path, Triggers: []trigger{}}
+				candidates[path] = candidate
+				warnings = append(warnings, fmt.Sprintf("GitHub did not return a current workflow definition for the historical path %s.", path))
+			}
+			if !slices.Contains(candidate.CheckNames, name) && !slices.Contains(candidate.PreviousNames, name) {
+				candidate.PreviousNames = append(candidate.PreviousNames, name)
+			}
+			matched[name] = true
+		}
 		if !matched[name] {
 			unmatched = append(unmatched, name)
 		}
@@ -103,5 +117,47 @@ func discoverWorkflows(ctx context.Context, model *triggerModel, names []string,
 		result = append(result, *candidate)
 	}
 	slices.SortFunc(result, func(a, b workflowDiagnosis) int { return cmp.Compare(a.Path, b.Path) })
+	if len(names) > 0 {
+		for i := range result {
+			candidate := &result[i]
+			state, err := source.WorkflowState(ctx, pr.Repository, candidate.Path)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("Could not verify the current Actions state for %s: %v", candidate.Path, err))
+				continue
+			}
+			candidate.WorkflowState = state
+		}
+	}
 	return result, unmatched, warnings
+}
+
+func writeWorkflowState(text *strings.Builder, state string) {
+	switch state {
+	case "", "active":
+		return
+	case "deleted":
+		fmt.Fprintln(text, "    GitHub Actions currently reports this workflow as deleted.")
+		fmt.Fprintln(text, "    Check whether a replacement workflow should report this check.")
+		return
+	}
+	disabled := disabledWorkflowReason(state)
+	if disabled == "" {
+		fmt.Fprintf(text, "    GitHub Actions currently reports state %q.\n", oneLine(state))
+		return
+	}
+	fmt.Fprintf(text, "    GitHub Actions currently reports this workflow as %s.\n", disabled)
+	fmt.Fprintln(text, "    If this workflow should run, a repository maintainer can re-enable it from the Actions page.")
+}
+
+func disabledWorkflowReason(state string) string {
+	switch state {
+	case "disabled_manually":
+		return "manually disabled"
+	case "disabled_inactivity":
+		return "disabled for inactivity"
+	case "disabled_fork":
+		return "disabled in this fork"
+	default:
+		return ""
+	}
 }

@@ -100,6 +100,7 @@ func (report prReport) write(out io.Writer) error {
 			fmt.Fprintf(&text, " [previously reported %s]", oneLine(strings.Join(candidate.PreviousNames, ", ")))
 		}
 		fmt.Fprintln(&text)
+		writeWorkflowState(&text, candidate.WorkflowState)
 		if len(candidate.ObservedRuns) > 0 {
 			run := candidate.ObservedRuns[0]
 			association := "confirmed PR run"
@@ -150,6 +151,7 @@ func (report prReport) writeReadiness(text *strings.Builder) {
 		if blocker.URL != "" {
 			fmt.Fprintf(text, "    %s\n", oneLine(blocker.URL))
 		}
+		writeReviewDetails(text, blocker.Review)
 	}
 	if readiness.RequiredTotal > 0 && readiness.RequiredPassed == readiness.RequiredTotal &&
 		report.ChecksComplete && report.RequirementsLookup == "complete" {
